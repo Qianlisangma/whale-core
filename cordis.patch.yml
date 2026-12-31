@@ -1,0 +1,6 @@
+# 鲸小汐核心（whale-core）bundle patch
+# 独立插件：宿主行 + 设置页客户端（由 package.json 的 dsh.client 声明）
+- insert:
+    - id: whale-core
+      name: whale-core
+      config: {}

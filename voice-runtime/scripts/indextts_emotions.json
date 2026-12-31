@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "IndexTTS-2.5 定稿情绪参数（按音色 id）。emo_alpha = 指令映射出的 8 维向量整体缩放；angry_override = 向量里出现 angry 时整条替换（御姐一号：生气用 angry 0.28 + disgusted 0.10，避免纯 angry 拉高音高/出怪声）。",
+  "default_emo_alpha": 0.5,
+  "voices": {
+    "whale-girl-i25": {
+      "emo_alpha": 0.65
+    },
+    "御姐一号-i25": {
+      "emo_alpha": 0.3,
+      "angry_override": [0.0, 0.28, 0.0, 0.0, 0.10, 0.0, 0.0, 0.0]
+    }
+  }
+}

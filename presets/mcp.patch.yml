@@ -1,0 +1,38 @@
+# whale-core MCP 客户端：把 host/mcp-server.mjs 以 serverName=whale 接到 DSH。
+# 模型侧工具名形如 mcp__whale__memory_search / mcp__whale__qq_send_message / mcp__whale__qzone_comment_post。
+- insert:
+    - id: mcp-whale
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: whale
+        transport: stdio
+        # 不写死本机 Node / 源码路径：动态解析当前 DSH profile 中的 whale-core。
+        command: !!js process.env.DSH_NODE_EXECUTABLE || process.execPath
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+          DSH_HOME: !!js process.env.DSH_HOME || ''
+          WHALE_CORE_HOME: !!js process.env.WHALE_CORE_HOME || ''
+          WHALE_CORE_CONFIG: !!js process.env.WHALE_CORE_CONFIG || ''
+        args:
+          - !!js >-
+              (() => {
+                const fs = process.getBuiltinModule('node:fs');
+                const path = process.getBuiltinModule('node:path');
+                const os = process.getBuiltinModule('node:os');
+                const candidates = [];
+                const add = (dir) => {
+                  if (dir) candidates.push(path.join(dir, 'whale-core', 'host', 'mcp-server.mjs'));
+                };
+                if (process.env.DSH_PROFILE_DIR) add(path.join(process.env.DSH_PROFILE_DIR, 'node_modules'));
+                const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+                try {
+                  for (const entry of fs.readdirSync(path.join(dshHome, 'profiles'))) {
+                    add(path.join(dshHome, 'profiles', entry, 'node_modules'));
+                  }
+                } catch {}
+                candidates.push(path.join(process.cwd(), 'host', 'mcp-server.mjs'));
+                return candidates.find((file) => fs.existsSync(file)) || candidates[candidates.length - 1];
+              })()
+        # 外层必须覆盖 mcp-server.mjs 里 mcpTimeoutForTool 的最大值（900000 + 30000 = 930000）；
+        # 否则 bili_cli 的长视频 debrief、qq 的等待/媒体处理会在内层超时前被 DSH 客户端掐断。
+        toolCallTimeoutMs: 950000

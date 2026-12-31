@@ -1,0 +1,20 @@
+{
+  "id": "example",
+  "name": "示例扩展",
+  "version": "0.1.0",
+  "description": "最小示例：启用后注册一个 hello 工具；默认禁用，不会从 dataDir 自动加载。",
+  "entry": "index.js",
+  "enabled": false,
+  "capabilities": ["actions"],
+  "platforms": [],
+  "hooks": [],
+  "tools": [
+    {
+      "name": "hello",
+      "description": "示例工具：返回一句问候语"
+    }
+  ],
+  "permissions": [],
+  "author": "whale-core",
+  "requiresRestart": false
+}

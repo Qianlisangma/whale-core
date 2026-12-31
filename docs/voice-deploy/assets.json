@@ -1,0 +1,590 @@
+{
+  "schema": "whale-voice-deploy-assets/1",
+  "generatedAt": "2026-12-31T19:20:00+08:00",
+  "project": "whale-core",
+  "packId": "voice-local",
+  "runtimeRoot": "<dataDir>/state/voice/packs/voice-local",
+  "runtimeRootNotes": "Windows 上 <dataDir> 为 whale-core 数据目录（默认由宿主决定；可用 --data-dir 或环境变量 WHALE_CORE_HOME 指定）。也可用 setup-voice.mjs --runtime-dir 直接指定。下文命令中的 $RT 即此绝对路径。所有第三方文件只装到 $RT 下，绝不放进核心发行版目录。",
+  "coreRepo": "<核心发行版目录，例如 C:/whale-core-release>",
+  "referencePack": "<数据目录>/state/voice/packs/voice-local",
+  "prerequisites": {
+    "os": "Windows 10/11 x64",
+    "arch": "x64",
+    "node": ">=22.13.0（whale-core package.json engines）",
+    "git": "近版即可（clone 官方源码；建议 git config --global core.longpaths true）",
+    "curl": "Windows 10 1803+ 自带 curl.exe；下载断点续传用 curl -C -",
+    "network": "首次部署需访问 GitHub / HuggingFace 或 hf-mirror / PyPI 或镜像 / download.pytorch.org / gyan.dev；IndexTTS-2.5 辅助模型首次运行还会访问 HuggingFace 或 ModelScope",
+    "diskFreeBytesMin": 37580963840,
+    "diskNote": "≥35GB（35GiB=37,580,963,840）。本地完整参考包实测约 37.6GB（含 uv-cache 8.6GB、历史额外包与私有 age12）；按本文干净部署后安装体积约 26–28GB，加缓存与临时文件建议预留 45GB。",
+    "gpu": [
+      {
+        "engine": "indextts",
+        "label": "IndexTTS-2.5",
+        "vram": "约 6 GB",
+        "source": "voice-runtime/engines.json",
+        "note": "需要 NVIDIA GPU；torch 2.8.0+cu128，驱动需支持 CUDA 12.8（建议 NVIDIA 驱动 r570 及以上）。"
+      },
+      {
+        "engine": "gsv",
+        "label": "GPT-SoVITS（本地微调）",
+        "vram": "3–4 GB",
+        "source": "voice-runtime/engines.json",
+        "note": "需要 NVIDIA GPU；torch 2.9.1+cu130（本地实测）或 cu128 轮子，按 nvidia-smi 显示的 CUDA Version 选。"
+      }
+    ],
+    "cpuOnly": "没有 NVIDIA GPU 时：只能尝试 Piper 兜底（仅中文/英文，cpu 可跑）；IndexTTS-2.5 与 GPT-SoVITS 不可用（setup-voice 会把 logs/gsv/tts_infer.yaml 的 custom.device 改为 cpu，但无实用价值）。",
+    "ports": {
+      "voxd": 8765,
+      "indextts_worker": 8767,
+      "gsv_api": 9880
+    }
+  },
+  "referenceEnvironment": {
+    "measuredAt": "2026-12-31",
+    "voxd": {
+      "venv": ".venv",
+      "python": "3.13.7",
+      "pythonHomeInReference": "runtime/python313",
+      "verifiedPackages": {
+        "fastapi": "0.162.0",
+        "uvicorn": "0.54.0",
+        "pydantic": "2.14.1",
+        "numpy": "2.5.4",
+        "soundfile": "0.14.0",
+        "piper-tts": "1.8.0",
+        "onnxruntime": "1.31.0"
+      },
+      "note": "参考包 .venv 还含历史额外包（torchaudio 2.9.1+cu130、torchcodec、qwen_tts、vocos 等），本地部署不需要；qwen3 引擎是惰性导入。核心 requirements.txt 已更新为上面 6 项的精确 pin。"
+    },
+    "gsv": {
+      "venv": ".venv-gsv",
+      "python": "3.12.15",
+      "verifiedPackages": {
+        "torch": "2.9.1+cu130",
+        "torchaudio": "2.9.1+cu130",
+        "transformers": "4.57.6",
+        "tokenizers": "0.22.2",
+        "accelerate": "1.15.0",
+        "peft": "0.17.1",
+        "numpy": "1.26.4",
+        "scipy": "1.17.1",
+        "librosa": "0.10.2",
+        "fastapi": "0.162.0",
+        "pydantic": "2.10.6",
+        "gradio": "4.44.1",
+        "onnxruntime": "1.31.0",
+        "modelscope": "1.40.2",
+        "funasr": "1.4.16",
+        "fast-langdetect": "1.1.0",
+        "split-lang": "2.1.1",
+        "wordsegment": "1.3.1",
+        "rotary-embedding-torch": "0.9.1",
+        "x-transformers": "2.31.10",
+        "g2pw": "0.1.2",
+        "nltk": "3.10.4",
+        "tensorboard": "2.21.0",
+        "torchmetrics": "1.5.0",
+        "piper-tts": "1.8.0"
+      },
+      "note": "核心 voice-runtime/scripts/requirements-gsv.txt 已按此实测环境更新为完整 pin 清单（2026-12-31）；torch/torchaudio 不写在文件里，需先按 CUDA 索引单独安装。另需 jieba_fast 替身（见 AI-DEPLOY.md 3.2；Windows 无 jieba_fast 轮子，上游 chinese.py/chinese2.py 仍直接 import jieba_fast）。"
+    },
+    "indextts": {
+      "venv": ".venv-i25",
+      "python": "3.11.13",
+      "pythonHomeInReference": "runtime/uv-python/cpython-3.11.13-windows-x86_64-none",
+      "createdBy": "uv 0.9.9",
+      "verifiedPackages": {
+        "torch": "2.8.0+cu128",
+        "torchaudio": "2.8.0+cu128",
+        "transformers": "4.52.1",
+        "tokenizers": "0.21.0",
+        "accelerate": "1.8.1",
+        "numpy": "2.2.6",
+        "safetensors": "0.5.2",
+        "modelscope": "1.27.0",
+        "wetext": "0.1.0",
+        "g2p-en": "2.1.0",
+        "librosa": "0.10.2.post1",
+        "omegaconf": "2.3.0",
+        "protobuf": "3.19.6",
+        "huggingface-hub": "0.35.0",
+        "indextts": "2.0.0 (editable, vendor/IndexTTS)"
+      },
+      "note": "未安装 [webui]/[deepspeed]/[accel] extras（本地无 gradio/deepspeed/flash-attn）；attn 用默认 sdpa。"
+    }
+  },
+  "mirrors": {
+    "huggingface": {
+      "endpoint": "https://hf-mirror.com",
+      "how": "PowerShell: $env:HF_ENDPOINT='https://hf-mirror.com'（huggingface_hub / hf CLI / IndexTTS 自动下载均识别）；已实测 2026-12-31 HTTP 200。"
+    },
+    "modelscope": {
+      "endpoint": "https://www.modelscope.cn",
+      "how": "modelscope download --model <id> --local_dir <dir>；IndexTTS-2.5 官方 README 明确支持（同名 IndexTeam/IndexTTS-2.5）；XXXXRT/GPT-SoVITS-Pretrained 同名可用；lj1995/GPT-SoVITS 在 ModelScope 未找到（404），请走 HF/hf-mirror。"
+    },
+    "pypi": [
+      "https://pypi.tuna.tsinghua.edu.cn/simple",
+      "https://mirrors.aliyun.com/pypi/simple",
+      "https://pypi.org/simple"
+    ],
+    "pypiHow": "uv: --index-url https://pypi.tuna.tsinghua.edu.cn/simple 或 $env:UV_DEFAULT_INDEX='https://pypi.tuna.tsinghua.edu.cn/simple'；已实测可达。",
+    "pytorchWheels": {
+      "cu130": "https://download.pytorch.org/whl/cu130",
+      "cu128": "https://download.pytorch.org/whl/cu128",
+      "cpu": "https://download.pytorch.org/whl/cpu"
+    },
+    "githubProxy": {
+      "example": "https://gh-proxy.com/",
+      "pattern": "https://gh-proxy.com/https://github.com/<owner>/<repo>/releases/download/<tag>/<file>",
+      "note": "第三方加速仅作回退，可用性会变（2026-12-31 gh-proxy.com 可达，ghfast.top 不可达）。经代理下载后必须用官方 sha256/commit 校验；uv 官方另有 releases.astral.sh 镜像域（已实测可达）。"
+    }
+  },
+  "downloads": [
+    {
+      "id": "uv",
+      "what": "uv（Python 运行时/虚拟环境/包管理器；astral-sh/uv 官方发布）",
+      "requiredFor": ["voxd", "gsv", "indextts"],
+      "optional": false,
+      "version": "0.14.0",
+      "urls": [
+        "https://releases.astral.sh/github/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+        "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+      ],
+      "mirrorUrls": ["https://astral.sh/uv/install.ps1"],
+      "sha256": "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
+      "sizeBytes": 15809813,
+      "installTo": "tools/bin/uv.exe",
+      "method": "curl.exe -L --retry 5 -o \"$RT/cache/uv.zip\" <url>; 校验 sha256 后 Expand-Archive 到 \"$RT/cache/uv/\"；Copy-Item \"$RT/cache/uv/*/uv.exe\",\"$RT/cache/uv/*/uvx.exe\" \"$RT/tools/bin/\"",
+      "license": "Apache-2.0 OR MIT",
+      "notes": "sha256 取自官方资产 uv-x86_64-pc-windows-msvc.zip.sha256（已实测，size=15,809,813）。zip 内含 uv.exe 与 uvx.exe。官方安装脚本 https://astral.sh/uv/install.ps1 当前也固定 0.14.0（安装到 %USERPROFILE%/.local/bin），但为保持全部装进 $RT，推荐上面的 zip 方式。"
+    },
+    {
+      "id": "python-3.13.7",
+      "what": "CPython 3.13.7（uv 托管；voxd 的 .venv 解释器）",
+      "requiredFor": ["voxd"],
+      "optional": false,
+      "version": "3.13.7",
+      "urls": ["https://github.com/astral-sh/python-build-standalone/releases"],
+      "mirrorUrls": [],
+      "sha256": null,
+      "sizeBytes": 155163304,
+      "installTo": "runtime/uv-python/cpython-3.13.7-windows-x86_64-none/",
+      "method": "$env:UV_PYTHON_INSTALL_DIR=\"$RT/runtime/uv-python\"; $env:UV_CACHE_DIR=\"$RT/cache/uv-cache\"; & \"$RT/tools/bin/uv.exe\" python install 3.13.7",
+      "notes": "由 uv 从 astral-sh/python-build-standalone 解析下载并自行校验；具体 release tag/直链随 uv 版本变化，未在清单中固定（需发布前确认直链，或直接信任 uv 的下载校验）。sizeBytes 为本地参考包 runtime/python313 实测。GitHub 受限时可设 UV_PYTHON_INSTALL_MIRROR 为 GitHub 加速前缀。"
+    },
+    {
+      "id": "python-3.12.15",
+      "what": "CPython 3.12.15（uv 托管；GPT-SoVITS 的 .venv-gsv 解释器）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "3.12.15",
+      "urls": ["https://github.com/astral-sh/python-build-standalone/releases"],
+      "mirrorUrls": [],
+      "sha256": null,
+      "sizeBytes": 65921044,
+      "installTo": "runtime/uv-python/cpython-3.12.15-windows-x86_64-none/",
+      "method": "& \"$RT/tools/bin/uv.exe\" python install 3.12.15（先设 UV_PYTHON_INSTALL_DIR）",
+      "notes": "sizeBytes 为本地参考包 runtime/python312 实测（0.06GB）。直链未固定，同 python-3.13.7。"
+    },
+    {
+      "id": "python-3.11.13",
+      "what": "CPython 3.11.13（uv 托管；IndexTTS 的 .venv-i25 解释器）",
+      "requiredFor": ["indextts"],
+      "optional": false,
+      "version": "3.11.13",
+      "urls": ["https://github.com/astral-sh/python-build-standalone/releases"],
+      "mirrorUrls": [],
+      "sha256": null,
+      "sizeBytes": 76552869,
+      "installTo": "runtime/uv-python/cpython-3.11.13-windows-x86_64-none/",
+      "method": "& \"$RT/tools/bin/uv.exe\" python install 3.11.13（先设 UV_PYTHON_INSTALL_DIR）",
+      "notes": "本地参考包 runtime/uv-python 实测 76,552,869 bytes（含 .temp/.lock 等）。IndexTTS pyproject requires-python >=3.10,<3.12，必须 3.11。"
+    },
+    {
+      "id": "voxd-deps",
+      "what": "voxd 依赖（.venv，Python 3.13.7）",
+      "requiredFor": ["all"],
+      "optional": false,
+      "version": "核心 voice-runtime/scripts/requirements.txt（实测 pin：fastapi==0.162.0, uvicorn[standard]==0.54.0, pydantic==2.14.1, numpy==2.5.4, soundfile==0.14.0, piper-tts==1.8.0）",
+      "urls": ["https://pypi.org/simple/", "https://pypi.tuna.tsinghua.edu.cn/simple", "https://mirrors.aliyun.com/pypi/simple"],
+      "sha256": null,
+      "sizeBytes": 1011589156,
+      "installTo": ".venv/",
+      "method": "& \"$RT/tools/bin/uv.exe\" venv --python 3.13.7 \"$RT/.venv\"; & \"$RT/tools/bin/uv.exe\" pip install --python \"$RT/.venv/Scripts/python.exe\" -r \"$RT/scripts/requirements.txt\"",
+      "notes": "先跑 setup-voice.mjs 把核心 scripts/requirements.txt 铺到 $RT/scripts/ 再装。sizeBytes 为本地参考 .venv 实测（含历史额外包 torchaudio/torchcodec/qwen_tts/vocos 等，不是必需，精简安装会更小）。voxd 的 qwen3 引擎惰性导入 torch/qwen_tts，本地部署（indextts+piper）不需要。piper-tts 为 GPL-3.0-or-later，只从 PyPI/镜像安装，不得随核心或语音包再分发二进制之外的东西（更不要打进核心发行版）。"
+    },
+    {
+      "id": "gsv-deps",
+      "what": "GPT-SoVITS 依赖（.venv-gsv，Python 3.12.15）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "torch==2.9.1+cu130 / torchaudio==2.9.1+cu130（本地实测）+ 核心 requirements-gsv.txt（45 个 pin：transformers==4.57.6, tokenizers==0.22.2, fast-langdetect==1.1.0, split-lang==2.1.1, peft==0.17.1, accelerate==1.15.0, numpy==1.26.4, …）",
+      "urls": [
+        "https://download.pytorch.org/whl/cu130",
+        "https://download.pytorch.org/whl/cu128",
+        "https://pypi.org/simple/",
+        "https://pypi.tuna.tsinghua.edu.cn/simple"
+      ],
+      "sha256": null,
+      "sizeBytes": 4387283308,
+      "installTo": ".venv-gsv/",
+      "method": "1) & uv venv --python 3.12.15 \"$RT/.venv-gsv\"; 2) & uv pip install --python \"$RT/.venv-gsv/Scripts/python.exe\" --index-url https://download.pytorch.org/whl/cu130 \"torch==2.9.1\" \"torchaudio==2.9.1\"; 3) & uv pip install --python \"$RT/.venv-gsv/Scripts/python.exe\" -r \"$RT/scripts/requirements-gsv.txt\"; 4) 建 jieba_fast 替身（AI-DEPLOY.md 3.2）",
+      "notes": "sizeBytes 为本地参考 .venv-gsv 实测。requirements-gsv.txt 已于 2026-12-31 更新为实测清单（不再含 torch/transformers 旧 pin；torch/torchaudio 单独先装）。CUDA 索引按驱动选：本地实测 cu130；驱动只支持 CUDA 12.x 时把 index-url 换成 .../whl/cu128（torch 2.9.1+cu128 cp312 Windows 轮子已核实存在）。必须创建 jieba_fast 替身：核心 requirements 用 jieba，但上游 GPT_SoVITS/text/chinese.py 与 chinese2.py 直接 import jieba_fast；本地参考包 site-packages/jieba_fast 即替身。"
+    },
+    {
+      "id": "indextts-deps",
+      "what": "IndexTTS-2.5 worker 依赖（.venv-i25，Python 3.11.13；editable 安装 vendor/IndexTTS）",
+      "requiredFor": ["indextts"],
+      "optional": false,
+      "version": "vendor/IndexTTS pyproject（d9e41aac…）：torch==2.8.* / torchaudio==2.8.*（cu128 索引）→ 实测 torch 2.8.0+cu128 / torchaudio 2.8.0+cu128；transformers==4.52.1, tokenizers==0.21.0, accelerate==1.8.1, numpy==2.2.6, modelscope==1.27.0, wetext==0.1.0, g2p-en==2.1.0, safetensors==0.5.2",
+      "urls": [
+        "https://download.pytorch.org/whl/cu128",
+        "https://pypi.org/simple/",
+        "https://pypi.tuna.tsinghua.edu.cn/simple"
+      ],
+      "sha256": null,
+      "sizeBytes": 8657336927,
+      "installTo": ".venv-i25/",
+      "method": "1) & uv venv --python 3.11.13 \"$RT/.venv-i25\"; 2) & uv pip install --python \"$RT/.venv-i25/Scripts/python.exe\" --index-url https://download.pytorch.org/whl/cu128 \"torch==2.8.*\" \"torchaudio==2.8.*\"; 3) & uv pip install --python \"$RT/.venv-i25/Scripts/python.exe\" --torch-backend=cu128 -e \"$RT/vendor/IndexTTS\"",
+      "notes": "sizeBytes 为本地参考 .venv-i25 实测（含 CUDA 运行库）。不要用 `uv sync`（会在 vendor/IndexTTS 下自建 .venv）；不要加 [webui]/[deepspeed]/[accel] extras（本地未装 gradio/deepspeed/flash-attn，config 用 sdpa）。uv 0.9.9 起 `uv pip install` 支持 --torch-backend（本地 uv --help 已确认），确保 torch 从 cu128 索引取而不是 PyPI CPU 轮子。pyproject requires-python >=3.10,<3.12。"
+    },
+    {
+      "id": "gpt-sovits-source",
+      "what": "GPT-SoVITS 官方源码（vendor/GPT-SoVITS/code，含 api_v2.py、GPT_SoVITS 包、requirements.txt、工具）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "6d51ffceafbf240145619af4c92408a6e54b7924（main HEAD，2026-12-31 用 git ls-remote 核对；仓库最新 tag 为 20250606v2pro，无更新 tag）",
+      "urls": ["https://github.com/RVC-Boss/GPT-SoVITS.git"],
+      "mirrorUrls": ["https://gh-proxy.com/https://github.com/RVC-Boss/GPT-SoVITS.git"],
+      "sha256": null,
+      "sizeBytes": 63288357,
+      "installTo": "vendor/GPT-SoVITS/code/",
+      "method": "git clone --depth 1 https://github.com/RVC-Boss/GPT-SoVITS.git \"$RT/vendor/GPT-SoVITS/code\"; git -C \"$RT/vendor/GPT-SoVITS/code\" fetch --depth 1 origin 6d51ffceafbf240145619af4c92408a6e54b7924; git -C \"$RT/vendor/GPT-SoVITS/code\" checkout FETCH_HEAD; 然后重跑 setup-voice.mjs --data-dir <dataDir> 应用核心补丁（输出「GPT-SoVITS api_v2.py 补丁：已应用」）",
+      "notes": "sizeBytes 为估算：本地 vendor 总量 2,635,871,604 扣除 pretrained_models(1,789,398,226)、G2PWModel(637,377,539)、TEMP(107,304,813)、ja_userdic(38,502,669) 后的源码/工具体积（≈63MB）。本地参考 vendor 无 .git，且 api_v2.py 带 [voxd patch]（已纳入核心 voice-runtime/patches/gpt-sovits/api_v2_load_audio.snippet.py，由 setup-voice 自动注入；上游 main 无此补丁，不要手工改）。克隆后可核对 requirements.txt sha256=8cd1ac566254b1132df15f5c91f628f1f374060733ae198fa9d796b1a89af02b、GPT_SoVITS/configs/tts_infer.yaml sha256=740342ddf7c1f6dbc50a3b1c4b19f56becd253b1877dd3d26721a1427c619033（均与上游 main 一致）。许可 MIT。"
+    },
+    {
+      "id": "indextts-source",
+      "what": "IndexTTS 官方源码（vendor/IndexTTS，editable 装进 .venv-i25）",
+      "requiredFor": ["indextts"],
+      "optional": false,
+      "version": "d9e41aac89fd00b3d71497fddb287b7f24613712（main HEAD，2026-12-31 核对；GitHub 最新 release tag v2.5.0 指向 39207d91c30899cad1e7c1b9eb678c241f678e55，不是同一提交——本清单按本地实测 HEAD 固定）",
+      "urls": ["https://github.com/index-tts/index-tts.git"],
+      "mirrorUrls": ["https://gh-proxy.com/https://github.com/index-tts/index-tts.git"],
+      "sha256": null,
+      "sizeBytes": null,
+      "installTo": "vendor/IndexTTS/",
+      "method": "git clone --depth 1 https://github.com/index-tts/index-tts.git \"$RT/vendor/IndexTTS\"; git -C \"$RT/vendor/IndexTTS\" fetch --depth 1 origin d9e41aac89fd00b3d71497fddb287b7f24613712; git -C \"$RT/vendor/IndexTTS\" checkout FETCH_HEAD; 验证 indextts/infer_v2_5.py 存在",
+      "notes": "pyproject version=2.0.0，license=LicenseRef-Bilibili-IndexTTS（LICENSE 为 bilibili Model Use License Agreement），requires-python >=3.10,<3.12，[tool.uv.sources] 把 torch/torchaudio/torchvision 指到 https://download.pytorch.org/whl/cu128。源码体积未单独实测（本地 vendor 目录含 .git 与 __pycache__）。"
+    },
+    {
+      "id": "gpt-sovits-weights",
+      "what": "GPT-SoVITS 基础预训练权重（v2final：chinese-roberta-wwm-ext-large + chinese-hubert-base + gsv-v2final-pretrained；驱动 logs/gsv/tts_infer.yaml 的 custom/v2 配置）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "lj1995/GPT-SoVITS @ main（逐文件 sha256 固定，取自 HF LFS 元数据）",
+      "urls": ["https://huggingface.co/lj1995/GPT-SoVITS"],
+      "mirrorUrls": ["https://hf-mirror.com/lj1995/GPT-SoVITS"],
+      "urlBase": "https://huggingface.co/lj1995/GPT-SoVITS/resolve/main/",
+      "mirrorUrlBase": "https://hf-mirror.com/lj1995/GPT-SoVITS/resolve/main/",
+      "sha256": "e53a693acc59ace251d143d068096ae0d7b79e4b1b503fa84c9dcf576448c1d8",
+      "sizeBytes": 1195192721,
+      "installTo": "vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models/",
+      "method": "$env:HF_ENDPOINT='https://hf-mirror.com'; & \"$RT/tools/bin/uvx.exe\" --from huggingface-hub hf download lj1995/GPT-SoVITS --revision main --include \"chinese-hubert-base/*\" \"chinese-roberta-wwm-ext-large/*\" \"gsv-v2final-pretrained/*\" --local-dir \"$RT/vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models\"",
+      "files": [
+        {"path": "chinese-hubert-base/config.json", "sizeBytes": 1449, "sha256": null},
+        {"path": "chinese-hubert-base/preprocessor_config.json", "sizeBytes": 212, "sha256": null},
+        {"path": "chinese-hubert-base/pytorch_model.bin", "sizeBytes": 188811417, "sha256": "24164f129c66499d1346e2aa55f183250c223161ec2770c0da3d3b08cf432d3c"},
+        {"path": "chinese-roberta-wwm-ext-large/config.json", "sizeBytes": 963, "sha256": null},
+        {"path": "chinese-roberta-wwm-ext-large/pytorch_model.bin", "sizeBytes": 651225145, "sha256": "e53a693acc59ace251d143d068096ae0d7b79e4b1b503fa84c9dcf576448c1d8"},
+        {"path": "chinese-roberta-wwm-ext-large/tokenizer.json", "sizeBytes": 268962, "sha256": null},
+        {"path": "gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt", "sizeBytes": 155315150, "sha256": "732f94e63b148066e24c7f9d2637f3374083e637635f07fbdb695dee20ddbe1f"},
+        {"path": "gsv-v2final-pretrained/s2D2333k.pth", "sizeBytes": 93534164, "sha256": "8ae7fe8dd8c8f2e718de359e00edac88b0c71ab2fd10b07ad4cc45070eb8a836"},
+        {"path": "gsv-v2final-pretrained/s2G2333k.pth", "sizeBytes": 106035259, "sha256": "924fdccaa3c574bf139c25c9759aa1ed3b3f99e19a7c529ee996c2bc17663695"}
+      ],
+      "notes": "sha256 顶层字段=关键权重 chinese-roberta pytorch_model.bin；完整逐文件见 files（大文件均为 HF LFS sha256；非 LFS 小文件 sha256=null）。s2D2333k.pth 是判别器、仅训练需要，推理可省，但官方把 gsv-v2final-pretrained 整组提供，建议按 include 全取。本地已核对 hubert pytorch_model.bin 与 s2Gv2ProPlus 哈希与 HF 一致。权重仓库未声明 license 文件，使用前以 lj1995/GPT-SoVITS 官方说明为准（需发布前确认）。"
+    },
+    {
+      "id": "gpt-sovits-weights-v2proplus",
+      "what": "GPT-SoVITS v2ProPlus 可选基础权重（s1v3.ckpt + v2Pro/s2Gv2ProPlus.pth + sv/pretrained_eres2netv2w24s4ep4.ckpt；对应 tts_infer.yaml 的 v2ProPlus 配置）",
+      "requiredFor": ["gsv"],
+      "optional": true,
+      "version": "lj1995/GPT-SoVITS @ main（逐文件 sha256 固定）",
+      "urls": ["https://huggingface.co/lj1995/GPT-SoVITS"],
+      "mirrorUrls": ["https://hf-mirror.com/lj1995/GPT-SoVITS"],
+      "urlBase": "https://huggingface.co/lj1995/GPT-SoVITS/resolve/main/",
+      "sha256": "d42a22bbbf65fb2bbdd45ad6a66841156977db45c7aabe0a6992ff378d9c7d3b",
+      "sizeBytes": 462939294,
+      "installTo": "vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models/",
+      "method": "& \"$RT/tools/bin/uvx.exe\" --from huggingface-hub hf download lj1995/GPT-SoVITS --revision main --include \"s1v3.ckpt\" \"v2Pro/s2Gv2ProPlus.pth\" \"sv/pretrained_eres2netv2w24s4ep4.ckpt\" --local-dir \"$RT/vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models\"",
+      "files": [
+        {"path": "s1v3.ckpt", "sizeBytes": 155284856, "sha256": "87133414860ea14ff6620c483a3db5ed07b44be42e2c3fcdad65523a729a745a"},
+        {"path": "v2Pro/s2Gv2ProPlus.pth", "sizeBytes": 200125741, "sha256": "d42a22bbbf65fb2bbdd45ad6a66841156977db45c7aabe0a6992ff378d9c7d3b"},
+        {"path": "sv/pretrained_eres2netv2w24s4ep4.ckpt", "sizeBytes": 107528697, "sha256": "4f5a0bf73c61eb41b174e1bb54e7ee3c83233892be8e0af1f187024e8e581a35"}
+      ],
+      "notes": "默认部署不需要（tts_infer.yaml 的 custom/v2 用 gsv-v2final-pretrained）。本地参考包有这三个文件，因此 v2ProPlus 条目可用；模板里的 v2Pro 条目还缺 v2Pro/s2Gv2Pro.pth（本地没有），不要选。s1v3.ckpt 同时被 v3/v4/v5 配置引用，但本地没有 s2Gv3/s2Gv4/gsv-v5-pretrained，相应配置不可用。sha256 顶层字段=s2Gv2ProPlus.pth（本地已核对一致）。"
+    },
+    {
+      "id": "gpt-sovits-fast-langdetect",
+      "what": "fast_langdetect 语言识别模型 lid.176.bin（GPT_SoVITS/text/LangSegmenter 用；代码把 cache_dir 硬编码到 GPT_SoVITS/pretrained_models/fast_langdetect）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "XXXXRT/GPT-SoVITS-Pretrained @ main（pretrained_models/fast_langdetect/lid.176.bin）",
+      "urls": [
+        "https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/pretrained_models/fast_langdetect/lid.176.bin",
+        "https://www.modelscope.cn/models/XXXXRT/GPT-SoVITS-Pretrained/resolve/master/pretrained_models/fast_langdetect/lid.176.bin"
+      ],
+      "mirrorUrls": ["https://hf-mirror.com/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/pretrained_models/fast_langdetect/lid.176.bin"],
+      "sha256": "7e69ec5451bc261cc7844e49e4792a85d7f09c06789ec800fc4a44aec362764e",
+      "sizeBytes": 131266198,
+      "installTo": "vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models/fast_langdetect/lid.176.bin",
+      "method": "curl.exe -L --retry 5 -C - -o \"$RT/vendor/GPT-SoVITS/code/GPT_SoVITS/pretrained_models/fast_langdetect/lid.176.bin\" <url>; 或 hf download XXXXRT/GPT-SoVITS-Pretrained --include \"pretrained_models/fast_langdetect/lid.176.bin\" --local-dir \"$RT/cache/gsv-extra\" 后移动到 installTo",
+      "notes": "lj1995/GPT-SoVITS 仓库没有此文件，只有 XXXXRT/GPT-SoVITS-Pretrained 有（HF 与 ModelScope 列表一致）。本地大小 131,266,198 与官方一致，sha256 取自 HF LFS。同目录另有 lid.176.ftz（938,013 bytes，本地未装、非必需）。缺此文件时 LangSegmenter 会尝试联网下载，离线会失败。"
+    },
+    {
+      "id": "g2pw-model",
+      "what": "G2PW 多音字模型（中文 TTS 必需；解压后放 GPT_SoVITS/text/G2PWModel）",
+      "requiredFor": ["gsv"],
+      "optional": false,
+      "version": "XXXXRT/GPT-SoVITS-Pretrained @ main 的 G2PWModel.zip",
+      "urls": [
+        "https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/G2PWModel.zip",
+        "https://www.modelscope.cn/models/XXXXRT/GPT-SoVITS-Pretrained/resolve/master/G2PWModel.zip"
+      ],
+      "mirrorUrls": ["https://hf-mirror.com/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/G2PWModel.zip"],
+      "sha256": "46292be0374a49308069233cd5c147ae4c41806558e4781a2467a31a4d8099da",
+      "sizeBytes": 588856634,
+      "extractedSizeBytes": 637377539,
+      "installTo": "vendor/GPT-SoVITS/code/GPT_SoVITS/text/G2PWModel/",
+      "method": "curl.exe -L --retry 5 -C - -o \"$RT/cache/gsv-extra/G2PWModel.zip\" <url>; 校验 sha256; Expand-Archive 到 \"$RT/cache/gsv-extra/g2pw\"; 找到 g2pW.onnx 所在目录整体移动为 \"$RT/vendor/GPT-SoVITS/code/GPT_SoVITS/text/G2PWModel\"",
+      "files": [
+        {"path": "g2pW.onnx", "sizeBytes": 635212732, "sha256": "2eb3c71fd95117b2e1abef8d2d0cd78aae894bbe7f0fac105ddc9c32ce63cbd0"},
+        {"path": "bopomofo_to_pinyin_wo_tune_dict.json", "sizeBytes": 7739, "sha256": null},
+        {"path": "char_bopomofo_dict.json", "sizeBytes": 1851143, "sha256": null},
+        {"path": "MONOPHONIC_CHARS.txt", "sizeBytes": 120744, "sha256": null},
+        {"path": "POLYPHONIC_CHARS.txt", "sizeBytes": 102444, "sha256": null}
+      ],
+      "notes": "顶层 sha256/sizeBytes 是 zip；files 是本地解压后的 5 个文件及大小（解压后共 637,377,539 bytes）。官方 README 步骤：下载 G2PWModel.zip，解压并重命名为 G2PWModel，放到 GPT_SoVITS/text。中文 GSV 必需（chinese2.py 默认 is_g2pw=True），英文/日文 GSV 与 IndexTTS 中文不依赖它。"
+    },
+    {
+      "id": "gpt-sovits-open-jtalk-dict",
+      "what": "OpenJTalk 日语词典 open_jtalk_dic_utf_8-1.11（仅当自行从源码编译 pyopenjtalk 时需要；pip 的 pyopenjtalk-prebuilt 已内置词典）",
+      "requiredFor": ["gsv"],
+      "optional": true,
+      "version": "XXXXRT/GPT-SoVITS-Pretrained @ main 的 open_jtalk_dic_utf_8-1.11.tar.gz",
+      "urls": [
+        "https://huggingface.co/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/open_jtalk_dic_utf_8-1.11.tar.gz",
+        "https://www.modelscope.cn/models/XXXXRT/GPT-SoVITS-Pretrained/resolve/master/open_jtalk_dic_utf_8-1.11.tar.gz"
+      ],
+      "mirrorUrls": ["https://hf-mirror.com/XXXXRT/GPT-SoVITS-Pretrained/resolve/main/open_jtalk_dic_utf_8-1.11.tar.gz"],
+      "sha256": "fe6ba0e43542cef98339abdffd903e062008ea170b04e7e2a35da805902f382a",
+      "sizeBytes": 23646843,
+      "installTo": "vendor/GPT-SoVITS/code/TEMP/ja/open_jtalk_dic/（通常无需手动安装，运行时自动生成）",
+      "method": "无需单独下载：安装 requirements-gsv.txt 里的 pyopenjtalk-prebuilt 后，首次日语推理时 GPT_SoVITS/text/japanese.py 会把 pyopenjtalk 内置词典复制到 cwd/TEMP/ja/open_jtalk_dic（本地参考 107,304,813 bytes）；仅当从源码编译 pyopenjtalk 时才下载本 tar.gz 并解压到上述目录。",
+      "notes": "GPT_SoVITS/text/ja_userdic/userdict.csv 来自官方源码仓库；user.dict（21,321,666 bytes）与 TEMP/ja/ja_userdic 是运行时由 pyopenjtalk 生成的缓存（本地 ja_userdic 目录 38,502,669 bytes），不是下载项。仅 GSV 日语需要；IndexTTS 日语不依赖。"
+    },
+    {
+      "id": "indextts-2.5-weights",
+      "what": "IndexTTS-2.5 主模型仓库（22 个文件：gpt.pth、s2mel.pth、codec.pth、config.yaml、feat1/2.pt、wav2vec2bert_stats.pt、tokenizer、qwen0.6bemo4-merge/ 等）",
+      "requiredFor": ["indextts"],
+      "optional": false,
+      "version": "IndexTeam/IndexTTS-2.5 @ main（无发布 tag；逐文件 sha256 固定，取自 HF LFS；ModelScope 同名仓库文件列表一致）",
+      "urls": [
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5",
+        "https://www.modelscope.cn/models/IndexTeam/IndexTTS-2.5"
+      ],
+      "mirrorUrls": ["https://hf-mirror.com/IndexTeam/IndexTTS-2.5"],
+      "urlBase": "https://huggingface.co/IndexTeam/IndexTTS-2.5/resolve/main/",
+      "mirrorUrlBase": "https://hf-mirror.com/IndexTeam/IndexTTS-2.5/resolve/main/",
+      "modelscopeUrlBase": "https://www.modelscope.cn/models/IndexTeam/IndexTTS-2.5/resolve/master/",
+      "sha256": "43a8f4c30eccdf201958d3b9713511482c19d56dc20b0b1c4ee1e6b080b19d85",
+      "sizeBytes": 5491182363,
+      "installTo": "models/IndexTTS-2.5/",
+      "method": "& \"$RT/tools/bin/uvx.exe\" --from huggingface-hub hf download IndexTeam/IndexTTS-2.5 --local-dir \"$RT/models/IndexTTS-2.5\"；国内镜像：先 $env:HF_ENDPOINT='https://hf-mirror.com'；或 ModelScope：& \"$RT/tools/bin/uvx.exe\" --from modelscope modelscope download --model IndexTeam/IndexTTS-2.5 --local_dir \"$RT/models/IndexTTS-2.5\"",
+      "files": [
+        {"path": ".gitattributes", "sizeBytes": 1589, "sha256": null},
+        {"path": "LICENSE", "sizeBytes": 10553, "sha256": null},
+        {"path": "README.md", "sizeBytes": 4272, "sha256": null},
+        {"path": "codec.pth", "sizeBytes": 607290935, "sha256": "d15cbed16a40f478438c961fb043f68dfa6353bf56c966761315db3433e9722c"},
+        {"path": "config.yaml", "sizeBytes": 2860, "sha256": null},
+        {"path": "feat1.pt", "sizeBytes": 57170, "sha256": "f219cb447d80216ba615666da2ff8d63ac544eee26657f3a7b278692bf7a67c4"},
+        {"path": "feat2.pt", "sizeBytes": 374866, "sha256": "9c4292e96dee535aea9a6206e9a0c856dd578dde9212acdb16dd3ada4d12bf80"},
+        {"path": "gpt.pth", "sizeBytes": 3259599833, "sha256": "43a8f4c30eccdf201958d3b9713511482c19d56dc20b0b1c4ee1e6b080b19d85"},
+        {"path": "multilingual_zh_ja_yue_char_del.tiktoken", "sizeBytes": 907395, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/Modelfile", "sizeBytes": 360, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/added_tokens.json", "sizeBytes": 707, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/chat_template.jinja", "sizeBytes": 550, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/config.json", "sizeBytes": 727, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/generation_config.json", "sizeBytes": 117, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/merges.txt", "sizeBytes": 1671853, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/model.safetensors", "sizeBytes": 1192135096, "sha256": "11293257a8df593c154a8ecd5fc039f3076de35411e35f06d41b471e136f6641"},
+        {"path": "qwen0.6bemo4-merge/special_tokens_map.json", "sizeBytes": 616, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/tokenizer.json", "sizeBytes": 11422654, "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"},
+        {"path": "qwen0.6bemo4-merge/tokenizer_config.json", "sizeBytes": 5433, "sha256": null},
+        {"path": "qwen0.6bemo4-merge/vocab.json", "sizeBytes": 2776833, "sha256": null},
+        {"path": "s2mel.pth", "sizeBytes": 414908601, "sha256": "9b1b0003fc189c94cc349758d7ebc25f903b7eb2de4602879959cc64ce816456"},
+        {"path": "wav2vec2bert_stats.pt", "sizeBytes": 9343, "sha256": "c9c176c2b8850ab2e3ba828bbfa969deaf4566ce55db5f2687b8430b87526ad2"}
+      ],
+      "notes": "顶层 sha256=关键权重 gpt.pth；完整逐文件见 files（大文件为 HF LFS sha256；小文件为 null）。本地已核对 s2mel.pth 哈希与 HF 一致。ModelScope 列表与 HF 基本一致（多 configuration.json 25 bytes 与 qwen0.6bemo4-merge/.gitkeep；本地参考包亦含这两个）。本仓库不含 hf_cache 辅助模型（见 indextts-2.5-aux）。worker 以 use_qwen_emo=False 启动，但 config.yaml 的 qwen_emo_path 指向 qwen0.6bemo4-merge/，该目录在仓库内必须保留。许可：bilibili-model-license（模型卡 license_name=bilibili-model-license，LICENSE 为 bilibili Model Use License Agreement）。"
+    },
+    {
+      "id": "indextts-2.5-aux",
+      "what": "IndexTTS-2.5 辅助模型：facebook/w2v-bert-2.0（整仓）、amphion/MaskGCT 的 semantic_codec/model.safetensors、funasr/campplus 的 campplus_cn_common.bin、nvidia/bigvgan_v2_22khz_80band_256x 的 config.json + bigvgan_generator.pt",
+      "requiredFor": ["indextts"],
+      "optional": false,
+      "version": "各 HF 仓库 main（逐文件 sha256 取自 HF LFS）；由 vendor/IndexTTS/indextts/utils/model_download.py 的 ensure_models_available() 管理",
+      "urls": [
+        "https://huggingface.co/facebook/w2v-bert-2.0",
+        "https://huggingface.co/amphion/MaskGCT",
+        "https://huggingface.co/funasr/campplus",
+        "https://huggingface.co/nvidia/bigvgan_v2_22khz_80band_256x"
+      ],
+      "mirrorUrls": ["https://hf-mirror.com/facebook/w2v-bert-2.0", "https://hf-mirror.com/amphion/MaskGCT", "https://hf-mirror.com/funasr/campplus", "https://hf-mirror.com/nvidia/bigvgan_v2_22khz_80band_256x"],
+      "sha256": null,
+      "sizeBytes": 5305654019,
+      "installTo": "models/IndexTTS-2.5/hf_cache/",
+      "method": "自动（推荐）：worker 启动时已把 HF_HOME/HF_HUB_CACHE 指向 models/IndexTTS-2.5/hf_cache，首次加载模型自动下载到 hf_cache/。手动预置：w2v → hf download facebook/w2v-bert-2.0 --local-dir \"$RT/models/IndexTTS-2.5/hf_cache/w2v-bert-2.0\"；MaskGCT → hf download amphion/MaskGCT semantic_codec/model.safetensors --local-dir \"$RT/cache/aux/maskgct\" 后复制为 hf_cache/semantic_codec_model.safetensors；campplus → hf download funasr/campplus campplus_cn_common.bin --local-dir \"$RT/cache/aux/campplus\" 后复制为 hf_cache/campplus_cn_common.bin；bigvgan → hf download nvidia/bigvgan_v2_22khz_80band_256x --include \"config.json\" \"bigvgan_generator.pt\" --local-dir \"$RT/models/IndexTTS-2.5/hf_cache/bigvgan\"（先设 HF_ENDPOINT 可走 hf-mirror）",
+      "sources": [
+        {
+          "repo": "facebook/w2v-bert-2.0",
+          "target": "hf_cache/w2v-bert-2.0/",
+          "files": [
+            {"remote": "config.json", "local": "config.json", "sizeBytes": 1874, "sha256": null},
+            {"remote": "preprocessor_config.json", "local": "preprocessor_config.json", "sizeBytes": 275, "sha256": null},
+            {"remote": "model.safetensors", "local": "model.safetensors", "sizeBytes": 2322063736, "sha256": "eb890c9660ed6e3414b6812e27257b8ce5454365d5490d3ad581ea60b93be043"},
+            {"remote": "conformer_shaw.pt", "local": "conformer_shaw.pt", "sizeBytes": 2329131983, "sha256": "8310b4270a5b499e92e20c859892dbf7429619347debb5f8feba79eb88f99b4f"},
+            {"remote": "README.md", "local": "README.md", "sizeBytes": 4792, "sha256": null},
+            {"remote": ".gitattributes", "local": ".gitattributes", "sizeBytes": 1519, "sha256": null}
+          ],
+          "note": "整仓 snapshot_download；本地参考目录还含 configuration.json（51 bytes）"
+        },
+        {
+          "repo": "amphion/MaskGCT",
+          "target": "hf_cache/semantic_codec_model.safetensors",
+          "files": [
+            {"remote": "semantic_codec/model.safetensors", "local": "semantic_codec_model.safetensors", "sizeBytes": 177183712, "sha256": "ec947271175d8cad75ec37e83aa487e27c97a0f72a303393772da5ffa84bddf2"}
+          ]
+        },
+        {
+          "repo": "funasr/campplus",
+          "target": "hf_cache/campplus_cn_common.bin",
+          "files": [
+            {"remote": "campplus_cn_common.bin", "local": "campplus_cn_common.bin", "sizeBytes": 28036335, "sha256": "3388cf5fd3493c9ac9c69851d8e7a8badcfb4f3dc631020c4961371646d5ada8"}
+          ]
+        },
+        {
+          "repo": "nvidia/bigvgan_v2_22khz_80band_256x",
+          "target": "hf_cache/bigvgan/",
+          "files": [
+            {"remote": "config.json", "local": "config.json", "sizeBytes": 1405, "sha256": null},
+            {"remote": "bigvgan_generator.pt", "local": "bigvgan_generator.pt", "sizeBytes": 449228171, "sha256": "e95ba25972d3de0628d99cd156e9315a9c018899bf739988959ebe3544080ced"}
+          ]
+        }
+      ],
+      "notes": "sizeBytes 为本地参考 hf_cache 实测 5,482,837,731 bytes 去掉冗余副本 hf_cache/semantic_codec/model.safetensors（177,183,712 bytes）后的估算；自动下载流程只需上面的文件。BigVGAN 仓库是 22kHz 80band（不是 24kHz）。ModelScope 回退由 model_download.py 的 need_proxy() 自动决定，映射：facebook/w2v-bert-2.0→AI-ModelScope/w2v-bert-2.0，funasr/campplus→iic/speech_campplus_sv_zh-cn_16k-common；amphion/MaskGCT、nvidia/bigvgan_v2_22khz_80band_256x 在 ModelScope 用同名。离线/网络差时先设 HF_ENDPOINT=https://hf-mirror.com 并手动预置。缺这些文件时 worker 启动会联网下载，表现为 /health 长时间 503。"
+    },
+    {
+      "id": "piper-huayan",
+      "what": "Piper 兜底中文声音 huayan-medium（zh_CN-huayan-medium.onnx + 同名 .onnx.json）",
+      "requiredFor": ["piper"],
+      "optional": false,
+      "version": "rhasspy/piper-voices tag v1.0.0（targetCommit 375a0fe641dea077c2a47b4e9a056d6da521eed3）；不要用 main（main 已更新为 onnx 63,221,984 / json 4,433 bytes，与本地不匹配）",
+      "urls": [
+        "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx.json"
+      ],
+      "mirrorUrls": [
+        "https://hf-mirror.com/rhasspy/piper-voices/resolve/v1.0.0/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
+        "https://hf-mirror.com/rhasspy/piper-voices/resolve/v1.0.0/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx.json"
+      ],
+      "sha256": "9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d",
+      "sizeBytes": 63206116,
+      "installTo": "models/",
+      "method": "curl.exe -L --retry 5 -C - -o \"$RT/models/zh_CN-huayan-medium.onnx\" <url>; curl.exe -L --retry 5 -C - -o \"$RT/models/zh_CN-huayan-medium.onnx.json\" <url>; Get-FileHash 校验",
+      "files": [
+        {"name": "zh_CN-huayan-medium.onnx", "sizeBytes": 63201294, "sha256": "9929917bf8cabb26fd528ea44d3a6699c11e87317a14765312420be230be0f3d"},
+        {"name": "zh_CN-huayan-medium.onnx.json", "sizeBytes": 4822, "sha256": "d521dc45504a8ccc99e325822b35946dd701840bfb07e3dbb31a40929ed6a82b"}
+      ],
+      "notes": "顶层 sha256=onnx（本地实测与 HF v1.0.0 LFS oid 完全一致）；json 哈希为本地实测。只支持 zh/en（voxd piper.py caps langs=('zh','en')），是 CPU 兜底引擎；IndexTTS 未就绪时不会顶上日语。许可：声音模型以 rhasspy/piper-voices v1.0.0 的 MODEL_CARD/仓库声明为准（发布前确认）；运行库 piper-tts 为 GPL-3.0-or-later。"
+    },
+    {
+      "id": "ffmpeg",
+      "what": "FFmpeg essentials 构建（voxd 的 mp3/ogg 编码与 GSV 音频读取；本地参考为 gyan.dev 7.1 essentials_build）",
+      "requiredFor": ["voxd", "gsv", "piper"],
+      "optional": false,
+      "version": "gyan.dev release-essentials 滚动版（2026-12-31 快照：zip sha256 b9bbbb3a…，119,467,219 bytes，Last-Modified 2026-11-20；本地参考 ffmpeg.exe 为 7.1-essentials_build，87,638,016 bytes）",
+      "urls": [
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256",
+        "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+      ],
+      "mirrorUrls": ["https://gh-proxy.com/https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"],
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "sizeBytes": 119467219,
+      "installTo": "tools/bin/ffmpeg.exe",
+      "method": "curl.exe -L --retry 5 -C - -o \"$RT/cache/ffmpeg.zip\" https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip; 取 https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256 与 (Get-FileHash zip).Hash 比对; Expand-Archive 到 $RT/cache/ffmpeg; 把解压目录下 bin/ffmpeg.exe（及可选 bin/ffprobe.exe）复制到 \"$RT/tools/bin/\"; & \"$RT/tools/bin/ffmpeg.exe\" -version",
+      "files": [
+        {"path": "ffmpeg.exe", "sizeBytes": 87638016, "sha256": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3", "note": "本地参考二进制（ffmpeg version 7.1-essentials_build-www.gyan.dev）。gyan 滚动包更新后此哈希会变，以当时 zip 的 sha256 与 -version 为准。"}
+      ],
+      "notes": "顶层 sha256/sizeBytes 是 2026-12-31 的滚动 zip 快照（.sha256 端点实测返回 b9bbbb3a…），会随 gyan 发布更新，下载时必须以 .sha256 端点当时值为准。zip 解压后目录名带版本号，需动态定位 bin/ffmpeg.exe。BtbN 的 ffmpeg-master-latest-win64-gpl.zip 实测可达（rolling master，GPL 构建）；ffmpeg-n7.1-latest-win64-gpl-7.1.zip 已 404，不要用。ffprobe 本地参考包未装、voxd 不需要（仅 GSV 部分工具可能调用）；需要时从同一 zip 的 bin/ 取 ffprobe.exe 放 tools/bin。gyan essentials 为 GPL 构建。"
+    }
+  ],
+  "estimates": {
+    "requiredDownloadsBytesExcludingPipWheels": 13271560657,
+    "requiredDownloadsNote": "≈12.36 GiB：uv 15.8MB + 三个 Python 运行时 297.6MB + GPT-SoVITS 源码 ≈63.3MB + GSV 基础权重 1,195.2MB + fast_langdetect 131.3MB + G2PW zip 588.9MB + IndexTTS-2.5 主仓库 5,491.2MB + IndexTTS 辅助模型 ≈5,305.7MB + piper 63.2MB + ffmpeg zip 119.5MB。",
+    "pipWheelsEstimate": "约 8–10GB（三个 venv 安装后本地实测合计 14,056,209,391 bytes ≈ 13.1 GiB，其中 torch/CUDA 运行库占大头；wheel 有压缩）。",
+    "totalDownloadEstimate": "约 21–23GB（13.3GB 直接下载 + 8–10GB pip/uv 轮子）。",
+    "installedDiskEstimate": "约 26–28GB（.venv-gsv 4.09GB + .venv-i25 8.06GB + .venv 按精简 requirements 约 0.5–1.0GB + vendor 含权重/词典/G2PW ≈2.6GB + models/IndexTTS-2.5 含 hf_cache ≈10.4GB + piper 0.06GB + runtime 解释器 ≈0.3GB + ffmpeg 0.09GB）。",
+    "referencePackMeasured": {
+      "totalTopLevelBytes": 37604027024,
+      "byDir": {
+        ".venv": 1011589156,
+        ".venv-gsv": 4387283308,
+        ".venv-i25": 8657336927,
+        "vendor": 2635871604,
+        "models": 11277548481,
+        "runtime": 9531471347,
+        "tools": 87638016,
+        "cache": 13583181,
+        "voices": 1705004
+      },
+      "note": "本地完整参考包实测约 37.6GB（含 runtime/uv-cache 8.6GB、历史额外包、私有 age12 229MB 与可选音色）；故文档要求 ≥35GB、建议 45GB。"
+    }
+  },
+  "optionalVoicePack": {
+    "name": "whale-voices",
+    "version": "v1.0.0",
+    "voices": ["whale-girl", "whale-girl-i25", "御姐一号", "御姐一号-i25"],
+    "engines": {"whale-girl": "gsv", "whale-girl-i25": "indextts", "御姐一号": "gsv", "御姐一号-i25": "indextts"},
+    "url": "https://github.com/Qianlisangma/whale-core/releases/download/v0.1.0/whale-voices-v1.0.0.zip",
+    "urlStatus": "已固定为 Qianlisangma/whale-core 的 v0.1.0 Release 附件（发布后可用）",
+    "sizeBytes": 1301579,
+    "sha256": "d6c6d59aa2303e9166c088f401b1489636cc60ae8b6fed09b0897dc566614eae",
+    "installTo": "$RT/voices/",
+    "method": "解压到 RUNTIME_ROOT/voices/（包内形如 voices/<id>/voice.json + ref.wav），或 node scripts/voice/setup-voice.mjs --data-dir <dataDir> --install-voices <whale-voices-v1.0.0.zip>",
+    "notes": "两大自研音色的可选包，不属于核心发行版、也不属于第三方公开下载清单；不装也能完成部署（setup-voice --check 的 voices 项为 [可选]）。IndexTTS 零样本克隆需要参考音频，做 zh/ja/en 端到端验收前需安装本包或自备 ref.wav。私有/不可公开下载：models/age12、loli12-gsv、age12-cloud 不在公开部署范围。"
+  },
+  "notIncluded": [
+    "models/age12（age12 微调权重；私有、不可公开下载，不在公开部署范围）",
+    "loli12-gsv、age12-cloud 等私有/微调音色",
+    "voices/whale-girl、whale-girl-i25、御姐一号、御姐一号-i25（另发 whale-voices 可选音色包）",
+    "models/Qwen3-TTS-12Hz-0.6B-CustomVoice / Base 与 CosyVoice2（config.example.toml 的遗留字段/旧引擎；engines.json 未列，本地参考包未装，本次本地部署不需要）",
+    "uv/pip 缓存、日志、cache/、旧离线包 URL（Mieksido/surfvoicelocal）——新文档一律不采用"
+  ],
+  "verification": {
+    "setupCheck": "cd <release-or-core-root>; node scripts/voice/setup-voice.mjs --data-dir <dataDir> --check（全部就绪退出码 0；否则 2；--check 不写文件）",
+    "setupCheckCaveats": "setup-voice --check 只检查：voxd/.venv、piper 模型、ffmpeg、gsv 的 .venv-gsv/源码/权重(仅 roberta+hubert config、s1bert…ckpt、s2G2333k.pth)/tts_infer.yaml、indextts 的 .venv-i25/源码/权重(config.yaml、gpt.pth、codec.pth、s2mel.pth)。它不检查 fast_langdetect/lid.176.bin、G2PWModel/g2pW.onnx、hf_cache 辅助模型、jieba_fast 替身、voxd 之外的 pip 依赖细节——这些需按 AI-DEPLOY.md 第 7 节的补充校验确认。",
+    "workerHealth": "curl.exe -s http://127.0.0.1:8767/health → 200 且 ok=true,state=ready（模型首次加载约 46s，另加辅助模型下载时间）",
+    "voxdHealth": "curl.exe -s http://127.0.0.1:8765/v1/health → ok=true，engines 里 indextts/piper loaded=true，ffmpeg=true",
+    "smoke": "安装可选音色包后，POST http://127.0.0.1:8765/v1/speak/file（voice=whale-girl-i25, engine=indextts, format=wav）：中文、日文「今日はいい天気ですね」、英文各一条非空 WAV；并直接 POST worker /say（lang=auto + 日文）确认 worker 日志出现 lang=JA（2026-12-31 修复点）"
+  },
+  "knownDiscrepancies": [
+    "本地参考包 vendor/GPT-SoVITS/code/api_v2.py 带 [voxd patch]（soundfile 替代 torchaudio.load）；上游 main 无此补丁。核心已把补丁放进 voice-runtime/patches/gpt-sovits/api_v2_load_audio.snippet.py，由 setup-voice.mjs 自动注入；下载者必须在克隆源码后重跑 setup-voice.mjs。",
+    "本地参考包 GPT_SoVITS/text/tone_sandhi.py 也有 [voxd patch] 的 jieba_fast→jieba 回退；上游不一定有。用 jieba_fast 替身包可同时满足 chinese.py/chinese2.py 的无条件 import。",
+    "IndexTTS 最新 release tag v2.5.0=39207d91…，而本地实测 HEAD=main=d9e41aac…；清单按 d9e41aac 固定。",
+    "GPT-SoVITS 仓库最新 tag 20250606v2pro 早于 main HEAD 6d51ffce…；清单按 main HEAD 固定。",
+    "piper 模型必须用 v1.0.0 tag；rhasspy/piper-voices main 分支的 onnx/json 已更新（63,221,984 / 4,433 bytes），与本地包不匹配。",
+    "piper-tts PyPI 最新 1.9.3，本地验证 1.8.0；核心 requirements.txt 已 pin 1.8.0。",
+    "gyan.dev ffmpeg-release-essentials 是滚动包，本清单记录的 zip sha256 b9bbbb3a… 为 2026-12-31 快照；本地 ffmpeg.exe 是 7.1-essentials_build（单独记录的 sha256）。",
+    "uv 最新 0.14.0；本地 .venv-gsv 内 uv 是 0.9.9（仅说明其建 .venv-i25 时的历史版本，不影响部署）。"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "id": "voice-local",
+  "name": "本地语音包",
+  "version": "1.2.0",
+  "engine": "local",
+  "voices": ["whale-girl", "whale-girl-i25", "御姐一号", "御姐一号-i25"],
+  "description": "本地语音运行时（自研代码；第三方依赖与模型由部署者的 AI 按 docs/voice-deploy/AI-DEPLOY.md 下载）"
+}

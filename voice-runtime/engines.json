@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "engines": [
+    {
+      "id": "gsv",
+      "label": "GPT-SoVITS（本地微调）",
+      "kind": "gsv",
+      "port": 9880,
+      "vram": "3–4 GB",
+      "warmupSec": 40,
+      "desc": "经典本地声线：微调音色 + 零样本克隆，音色稳定，适合日常聊天。",
+      "caps": {
+        "clone": true,
+        "instruct": false,
+        "emotion": false
+      }
+    },
+    {
+      "id": "indextts",
+      "label": "IndexTTS-2.5",
+      "kind": "worker",
+      "port": 8767,
+      "script": "scripts/indextts_worker.py",
+      "venv": ".venv-i25",
+      "modelDir": "models/IndexTTS-2.5",
+      "vram": "约 6 GB",
+      "warmupSec": 46,
+      "readyTimeoutSec": 300,
+      "desc": "情绪更丰富的本地模型：支持开心、生气、委屈、温柔等多种情绪，同一角色也能演出不同心情。",
+      "caps": {
+        "clone": true,
+        "instruct": true,
+        "emotion": true
+      }
+    }
+  ]
+}

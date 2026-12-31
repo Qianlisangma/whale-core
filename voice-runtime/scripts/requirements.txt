@@ -1,0 +1,8 @@
+# voxd 运行时依赖（.venv，Python 3.13）。本地部署只用到本地引擎，不需要云端/Qwen3 依赖。
+# 实测环境：Python 3.13.7 / Windows x64（2026-12-31）
+fastapi==0.162.0
+uvicorn[standard]==0.54.0
+pydantic==2.14.1
+numpy==2.5.4
+soundfile==0.14.0
+piper-tts==1.8.0

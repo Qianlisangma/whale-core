@@ -1,0 +1,78 @@
+{
+  "_readme": "复制成 <dataDir>/state/bili/engine-config.json 再改；所有字段都有默认值，不用全填 ✓",
+  "persona": {
+    "name": "",
+    "ownerTitle": "主人",
+    "selfClaim": "我",
+    "diaryTitle": ""
+  },
+  "_preferences_readme": "weights：每个关键词 0~5（0=停用，1=默认），选题器按它分配每轮看几条；keywords：额外搜索词，只扩大候选池，默认权重 0.75",
+  "preferences": {
+    "like": [
+      "AI 工具与插件",
+      "猫咪",
+      "鬼畜与怀旧剪辑",
+      "动画/模型"
+    ],
+    "dislike": [
+      "带货",
+      "擦边",
+      "标题党",
+      "纯搬运"
+    ],
+    "weights": {
+      "AI 工具与插件": 2,
+      "猫咪": 1
+    },
+    "keywords": []
+  },
+  "owner": {
+    "mid": "",
+    "name": ""
+  },
+  "self": {
+    "mid": "",
+    "name": ""
+  },
+  "aliases": [],
+  "quota": {
+    "shareDaily": 3
+  },
+  "_limits_readme": "四本账硬闸门（设置页「额度（代码闸门）」可改）；0 = 不限量",
+  "limits": {
+    "daily": 30,
+    "replyDaily": 50,
+    "taDaily": 15,
+    "mineDaily": 10,
+    "minePerPerson": 1,
+    "perUpMin": 10,
+    "perVideoMin": 60,
+    "perThreadMin": 1440,
+    "globalMin": 2
+  },
+  "share": {
+    "enabled": true,
+    "via": "dynamic",
+    "minScore": 13,
+    "silentAfterDays": 3,
+    "decayPerDay": 1
+  },
+  "listen": {
+    "comment": true,
+    "commentIntervalSec": 300,
+    "scope": "both",
+    "oncePerPerson": true,
+    "allDay": true,
+    "live": false,
+    "liveRoom": "",
+    "liveScope": "owner"
+  },
+  "agent": {
+    "sandbox": "danger-full-access"
+  },
+  "fishGuard": {
+    "enabled": true,
+    "sampleSize": 40,
+    "maxFishTopLevel": 3
+  }
+}
