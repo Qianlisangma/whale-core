@@ -1,8 +1,8 @@
 {
   "format": 2,
   "name": "whale-core",
-  "version": "0.1.0",
-  "builtAt": "2027-01-01T12:06:25.496Z",
+  "version": "0.2.0",
+  "builtAt": "2027-01-01T12:13:53.341Z",
   "fileCount": 287,
   "components": {
     "core": {
@@ -28,7 +28,7 @@
   "checksums": {
     ".gitignore": "ee345308562544b7138f2c2024d7352d9e90d3f684b7448a568acfca381e861d",
     "LICENSE": "90ce3ab2e153253ce835954c9db453a819281bb2cfe1b724dd2abd7239f67d34",
-    "README.md": "0e8ea524183b68122893f160ec9cc1638e3d22f2b189e3916d4edc0ae38c5f49",
+    "README.md": "954b8e73d6e31687ce49972ef8f0a49986c06a63411488772420c2a867b47a4f",
     "THIRD_PARTY_NOTICES.md": "abc12eee6c65742d9ba75f2b705a850e3b9607ed486bb025544692380b12a9f1",
     "assets/embedding/models/bge-small-zh-v1.5/1_Pooling/config.json": "aaa8861589f80c961a03cc86c7eeaef7605c1676b9ab55329d33a304738769c6",
     "assets/embedding/models/bge-small-zh-v1.5/config.json": "3853a7979202c348751b753e36f579c41d8da7d36af617d3d907e1fc9b441f2a",
@@ -46,18 +46,18 @@
     "config.example.json": "230ed74352f76d37257178ca8d6a9fb15e914a740c402c3afb1f117edde82197",
     "cordis.patch.yml": "6f36cc7ae783e95211591bf5294d9a7244347a150cae28105acba9a611f7e0d2",
     "docs/PERSONA-IMPORT-GUIDE.md": "8fa64330a69d2397aef385b2ae203a7b9138659e0352139260889a74e07c0c4f",
-    "docs/SNOWLUMA-INSTALL-FOR-AI.md": "d8f002e6c1b49f573d59b136104203747e1bceb69d08663f83c079c5082f3689",
-    "docs/VOICE-LOCAL-DEPLOY-FOR-AI.md": "d5d24945d4d87ebab8f73582724729fa3bf8c0b0e5671c02ad540e05107aa029",
+    "docs/SNOWLUMA-INSTALL-FOR-AI.md": "23ee819846c3c75ec046ae5c377378351a672f60986bd4948ff3874a945c3e2b",
+    "docs/VOICE-LOCAL-DEPLOY-FOR-AI.md": "4073a8ee026fbfceef9d43dcf1185fee41ac80df3f959c551b5cc2f215accae0",
     "docs/voice-deploy/AI-DEPLOY.md": "258d114780ae7f6693233e55e99080d8b4f8d30c6d3ac6d9589049f3c5ea875e",
     "docs/voice-deploy/assets.json": "edea50a5800868f433d71f1dc9a642837b8def927a0127446424f7c637d5aac8",
-    "host/mcp-server.mjs": "ccd7204e458ba64a10e7cced55e89f98a4d511bc0af8bf8f0951deea047e682b",
+    "host/mcp-server.mjs": "f56e3d705a90a484e73112c4b93fd475383c01796a76601f22d45f6d9bb2d0d2",
     "host/plugin.mjs": "25268d47a514f1386558e5ede1c5702cb2636430e643621a467a234a41fefdfe",
     "icon.svg": "71387a98a0a4974ec1a87ebba464adcdb84a235ba67d791777ec1a822a07f715",
     "index.js": "bd1d045e0b5f3120b4eb8f7471e87393f00b7dccd33c1b94f4250a30a2361033",
     "locale/en.json": "92ed3cceca68b9e3ae9281fc679aaf162476fbab6a4d81df35fa5703b0eb966c",
     "locale/zh.json": "78164c86ca294964270652cb3e128ba88cce1f866d6b31cb673721549fb257cb",
-    "package-lock.json": "01dfb4738147eb53cae327fa5fa7d104b0f85a390179a0c384a55b5e0b3daffc",
-    "package.json": "6c109066c930ee2e550e56a3034d3b5d1c94047db01116b09ed5458793d5b257",
+    "package-lock.json": "64c884807b82f2e86a31f9380ebf23d10a457931f50d41988103521cf6794f4b",
+    "package.json": "7c18a82925899e925b660feb1dea1d45feff347feb61e270219dd776dce008b7",
     "presets/bili.patch.yml": "6b5347081c321bfd465f1664ceb11ea5ba1f2fa262f354eabe3c829003164af8",
     "presets/mcp.patch.yml": "2735dea2a5225244d3c6f98760e0b3eb7b33a83296085efe9fd9d09224c5cd6e",
     "presets/opinion.patch.yml": "66c67580d0dc068db2150bb54f20387bbe4125ddd5078b664bb5ad126df40ee8",
@@ -67,7 +67,7 @@
     "src/billing/pricing.js": "85bbee7f5b6f681e6c9c970947c8a5565b7a124b2a111ff401a3377d9eb77aee",
     "src/bridge-server.mjs": "1bc0d820857fb1f45ada6511cb454d7f90f1b1349943c0116111a349e95dc976",
     "src/config.js": "3f70aa0923bd708b5f0a5158b8264d32e39bff62cf07a804aa25313b149e464d",
-    "src/constants.js": "947efb70e9f7be13a6b8761d799db222b26ace1296349c518c606d267460bc2b",
+    "src/constants.js": "f32ac61b7711050d0f072208f43520087c5946f4fd90a5e3d47fd35d9f173eb7",
     "src/db.js": "a1601a0ce893063b07c3bebd3122b74908957a5419c1792b981bacbcedce46a3",
     "src/diary/defaults.js": "d4bc2d7685001a70a8d84169b9ad8b34f7b890da1c37bd7aa35ddcbf2d4c89ff",
     "src/diary/prompt.js": "42a2b83e59af7bb68fa0795bd2f8b82ed9b63ebc03f2021d228f0eee0776031b",
@@ -312,6 +312,6 @@
     "voice-runtime/voxd/static/index.html": "6e0d2653b5bde02ec1b6df9805b0ae2c4be33292b7d9f0be0d56a48c4111a36f",
     "voice-runtime/voxd/text.py": "c4b79d463f0f2845b6245046cd7c50218870b92fccfe1ceb96ce0fc33f93d870",
     "voice-runtime/voxd/voices.py": "328136d0b37d50c491c436b4e9a44171b61f76eba20c03108ef24fab01b44461",
-    "项目说明.md": "d5106a9a8bbea93ebbaac00d8d9753e100ff466d444c18fc3d681ec882b3eade"
+    "项目说明.md": "48aa22a95f7ccd6ff3d54b1f2ccfc1e67f94d78c192cfb023de0e1ef501cdef6"
   }
 }

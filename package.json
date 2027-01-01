@@ -1,6 +1,6 @@
 {
   "name": "whale-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "鲸小汐核心 —— 独立 DSH 插件：记忆、人设成长、日记、意见箱与 QQ/B站等平台接入。",
   "type": "module",

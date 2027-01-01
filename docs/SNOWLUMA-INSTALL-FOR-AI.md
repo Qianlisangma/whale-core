@@ -1,6 +1,6 @@
 # whale-core × SnowLuma 安装接入指南（给 AI）
 
-适用：whale-core `0.1.0`。本机核对版本：SnowLuma `2.4.2`（win32-x64）、Node `24.22.3`、DSH `0.4.0-rc.2`、OneBot v11（默认 HTTP `3000` / 正向 WS `3001` / WebUI `5099`）。
+适用：whale-core `0.2.0`。本机核对版本：SnowLuma `2.4.2`（win32-x64）、Node `24.22.3`、DSH `0.4.0-rc.2`、OneBot v11（默认 HTTP `3000` / 正向 WS `3001` / WebUI `5099`）。
 
 ## 0. 先明确发行版包含什么
 
