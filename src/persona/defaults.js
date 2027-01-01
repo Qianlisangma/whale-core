@@ -32,7 +32,7 @@ export const PERSONA_DEFAULTS = deepFreeze({
     },
     thresholds: {
       candidate: 0.2, // S ≥ 0.2 入候选（只在设置页显示“苗头”）
-      active: 0.5, // S ≥ 0.5 且满足次数/天数门槛才可生效
+      active: 0.5, // S ≥ 0.5 且满足次数/天数门槛才可生效（当前运行值见设置页 / config.json）
       dormant: 0.3, // 生效后 S < 0.3 转休眠（迟滞带 0.3~0.5）
       retire: 0.1, // S < 0.1 或 90 天无新证据转归档
     },

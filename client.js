@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'wc-btn sm danger', disabled: !!busy, onClick: () => void act('/bili/attacks', { action: 'reject', seq: it.seq }, '驳回') }, '驳回')) : null)));
     }
 
-    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers' };
+    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers', growth: 'whale-core-growth' };
     const MEM_BANK_LABELS = { daily: '日常库', permanent: '永久库' };
     const MEM_KIND_LABELS = { fact: '事实', episode: '往事', promise: '约定', lexicon: '黑话', anchor: '里程碑' };
     const MEM_STATUS_LABELS = {
@@ -698,6 +698,13 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 8.3, cy: 9.3, r: 1.5 }),
         h('path', { d: 'M4.5 16.5l4.3-3.8 3.6 3.2 2.6-2.2 4.4 3.3' }));
     }
+    function GrowthIcon(props) {
+      return h(PanelIconBase, props,
+        h('path', { d: 'M12 20v-8' }),
+        h('path', { d: 'M12 12c0-3.6 2.5-6.2 6.5-6.5-.2 4.3-2.6 6.4-6.5 6.5Z' }),
+        h('path', { d: 'M12 14.5c0-2.6-1.9-4.5-4.8-4.7.1 3.1 1.9 4.6 4.8 4.7Z' }),
+        h('path', { d: 'M8.5 20h7' }));
+    }
 
     function SidebarCount({ kind }) {
       const [count, setCount] = useState(null);
@@ -706,7 +713,7 @@ window.__ModuleLoader__.load({
         const load = () => {
           api('/sidebar-summary').then((res) => {
             if (!alive) return;
-            const countMap = { memory: res.memory?.total, opinions: res.opinions?.total, reports: res.reports?.unread, diary: res.diary?.total, stickers: res.stickers?.total };
+            const countMap = { memory: res.memory?.total, opinions: res.opinions?.total, reports: res.reports?.unread, diary: res.diary?.total, stickers: res.stickers?.total, growth: (Number(res.growth?.active) || 0) + (Number(res.growth?.candidate) || 0) + (Number(res.relationships?.total) || 0) };
             const n = countMap[kind];
             const num = Number(n);
             setCount(Number.isFinite(num) ? num : null);
@@ -716,7 +723,8 @@ window.__ModuleLoader__.load({
         window.addEventListener('focus', load);
         window.addEventListener('whale-core:reports-changed', load);
         window.addEventListener('whale-core:stickers-changed', load);
-        return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener('whale-core:reports-changed', load); window.removeEventListener('whale-core:stickers-changed', load); };
+        window.addEventListener('whale-core:growth-changed', load);
+        return () => { alive = false; window.removeEventListener('focus', load); window.removeEventListener('whale-core:reports-changed', load); window.removeEventListener('whale-core:stickers-changed', load); window.removeEventListener('whale-core:growth-changed', load); };
       }, [kind]);
       if (count === null) return null;
       return h('span', null, panelCountText(count));
@@ -726,6 +734,7 @@ window.__ModuleLoader__.load({
     function DiaryCount(props) { return h(SidebarCount, { ...props, kind: 'diary' }); }
     function ReportsCount(props) { return h(SidebarCount, { ...props, kind: 'reports' }); }
     function StickersCount(props) { return h(SidebarCount, { ...props, kind: 'stickers' }); }
+    function GrowthCount(props) { return h(SidebarCount, { ...props, kind: 'growth' }); }
     function BillingCount() {
       const [count, setCount] = useState(0);
       useEffect(() => {
@@ -1868,6 +1877,916 @@ window.__ModuleLoader__.load({
           adding ? h(StickerFormModal, { mode: 'add', item: null, emotions, onClose: () => setAdding(false), onSaved }) : null));
     }
 
+    // ══════════════════════════════════════════════════════════════════════
+    // 小汐成长 · 成长层 / 关系层（侧栏可看可改；分数可手改）
+    // ══════════════════════════════════════════════════════════════════════
+    const GROWTH_CSS = `
+.wcg-tabs { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.wcg-tab { font:inherit; padding:8px 16px; border-radius:10px; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); cursor:pointer; font-weight:600; line-height:1.45; }
+.wcg-tab:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-2); }
+.wcg-tab:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
+.wcg-tab.on { color:var(--dsw-alias-label-primary); border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l1)); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-1)); }
+.wcg-tab small { font-weight:500; font-size:11px; opacity:.8; margin-left:5px; }
+.wcg-filter .wcp-btn[aria-pressed="true"] { color:var(--dsw-alias-brand-primary); border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-border-l2)); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); font-weight:600; }
+.wcg-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.wcg-evidence { display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px dashed var(--dsw-alias-border-l1); }
+.wcg-ev { font-size:12px; line-height:1.6; color:var(--dsw-alias-label-secondary); }
+.wcg-ev .q { color:var(--dsw-alias-label-primary); white-space:pre-wrap; overflow-wrap:anywhere; margin:2px 0 0; }
+.wcg-manual { color:var(--dsw-alias-label-primary); border:1px dashed var(--dsw-alias-border-l2); border-radius:6px; padding:0 5px; font-size:11px; }
+.wcg-preview { margin:0; padding:10px 12px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace, Consolas, monospace; font-size:12.5px; line-height:1.65; color:var(--dsw-alias-label-primary); }
+.wcg-layout { display:grid; grid-template-columns:minmax(220px, 300px) minmax(0, 1fr); gap:14px; align-items:start; }
+.wcg-rel-list { display:flex; flex-direction:column; gap:5px; padding:8px; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-1); max-height:calc(100vh - 220px); overflow:auto; }
+.wcg-rel-item { display:flex; flex-direction:column; gap:3px; text-align:left; padding:9px 10px; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; cursor:pointer; }
+.wcg-rel-item:hover { background:color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
+.wcg-rel-item:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:-1px; }
+.wcg-rel-item.on { border-color:color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, transparent); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
+.wcg-rel-item .name { font-weight:650; display:flex; gap:5px; align-items:center; flex-wrap:wrap; }
+.wcg-rel-item .meta { color:var(--dsw-alias-label-secondary); font-size:11.5px; overflow-wrap:anywhere; }
+.wcg-panel { border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-1); padding:14px 16px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.wcg-subhead { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.wcg-subhead h3 { margin:0; font-size:14px; font-weight:650; color:var(--dsw-alias-label-primary); }
+.wcg-metrics { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+.wcg-metric { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; padding:10px 12px; background:var(--dsw-alias-bg-layer-2); display:flex; flex-direction:column; gap:2px; min-width:0; }
+.wcg-metric b { font-size:19px; font-weight:650; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary); }
+.wcg-metric small { color:var(--dsw-alias-label-secondary); font-size:11.5px; }
+.wcg-bar { height:6px; border-radius:999px; overflow:hidden; background:color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent); margin-top:3px; }
+.wcg-bar i { display:block; height:100%; border-radius:inherit; background:var(--dsw-alias-brand-primary); }
+.wcg-kv { display:flex; flex-direction:column; gap:8px; }
+.wcg-taglist { display:flex; flex-wrap:wrap; gap:6px; }
+.wcg-tag { display:inline-flex; align-items:center; gap:4px; padding:2px 6px 2px 9px; border-radius:999px; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); font-size:12px; color:var(--dsw-alias-label-primary); }
+.wcg-tag button { border:none; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; font:inherit; padding:0 2px; font-size:13px; line-height:1; }
+.wcg-inline { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.wcg-inline .wcp-input { flex:1 1 180px; }
+.wcg-danger { border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l1)); }
+.wcg-thin { margin:0; padding-top:8px; border-top:1px dashed var(--dsw-alias-border-l1); }
+@media (max-width:900px) {
+  .wcg-layout { grid-template-columns:1fr; }
+  .wcg-rel-list { max-height:260px; }
+}
+`;
+
+    const WCG_GROWTH_STATUS = { active: '生效中', candidate: '候选', dormant: '休眠', rejected: '已拒绝', retired: '已退休' };
+    const WCG_GROWTH_CATEGORY = { verbal: '口癖 / 语气', interest: '兴趣 / 话题', self: '自我认知' };
+    const WCG_REL_TRAIT_KIND = { topic: '共同话题', style: '相处方式', sensitivity: '敏感话题' };
+    const WCG_REL_STATUS = { active: '生效中', candidate: '候选', dormant: '休眠', rejected: '已拒绝', retired: '已退休' };
+    const WCG_REL_CATEGORY = {
+      quality_time: '认真聊', self_disclosure: '倾诉', positive_affect: '被夸 / 感谢', playful: '玩梗',
+      conflict: '冲突', displeasure: '不满', apology: '道歉', owner_friend: '朋友', interaction: '互动',
+      topic: '共同话题', style: '相处方式', sensitivity: '敏感话题',
+    };
+
+    function wcgTone(status) {
+      if (status === 'active') return 'ok';
+      if (status === 'candidate' || status === 'dormant') return 'warn';
+      if (status === 'rejected') return 'err';
+      return 'idle';
+    }
+    function wcgScore(n) {
+      const v = Number(n);
+      return Number.isFinite(v) ? v.toFixed(3) : '—';
+    }
+    function wcgWhen(ms) {
+      if (!ms) return '—';
+      return panelTime(ms);
+    }
+
+    function GcModal({ title, subtitle, onClose, children, footer, busy }) {
+      const boxRef = useRef(null);
+      const closeRef = useRef(onClose); closeRef.current = onClose;
+      const busyRef = useRef(busy); busyRef.current = busy;
+      useEffect(() => {
+        const prev = typeof document !== 'undefined' ? document.activeElement : null;
+        try {
+          const first = boxRef.current && boxRef.current.querySelector('input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])');
+          if (first) first.focus();
+        } catch {}
+        const onKey = (e) => {
+          if (e.key === 'Escape') { e.preventDefault(); if (!busyRef.current && closeRef.current) closeRef.current(); return; }
+          if (e.key !== 'Tab' || !boxRef.current) return;
+          const focusable = Array.from(boxRef.current.querySelectorAll('button, input, textarea, select'))
+            .filter((el) => !el.disabled && el.tabIndex !== -1);
+          if (!focusable.length) return;
+          const firstEl = focusable[0]; const lastEl = focusable[focusable.length - 1];
+          const active = document.activeElement;
+          if (e.shiftKey) { if (active === firstEl || !boxRef.current.contains(active)) { e.preventDefault(); lastEl.focus(); } }
+          else if (active === lastEl || !boxRef.current.contains(active)) { e.preventDefault(); firstEl.focus(); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => {
+          window.removeEventListener('keydown', onKey);
+          try { if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus(); } catch {}
+        };
+      }, []);
+      return h('div', { className: 'wcp-modal-bg', onMouseDown: (e) => { if (e.target === e.currentTarget && !busyRef.current && closeRef.current) closeRef.current(); } },
+        h('div', { ref: boxRef, className: 'wcp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+          h('div', { className: 'wcp-modal-head' },
+            h('div', null, h('h2', { className: 'wcp-modal-title' }, title), subtitle ? h('div', { className: 'wcp-modal-id' }, subtitle) : null),
+            h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => { if (!busyRef.current && closeRef.current) closeRef.current(); }, 'aria-label': '关闭弹窗' }, '关闭')),
+          children,
+          footer ? h('div', { className: 'wcp-modal-actions' }, footer) : null));
+    }
+
+    function GcConfirmModal({ state, onClose }) {
+      const [working, setWorking] = useState(false);
+      const [err, setErr] = useState('');
+      if (!state) return null;
+      const fire = async () => {
+        if (working) return;
+        setWorking(true); setErr('');
+        try { await state.onConfirm(); onClose(); }
+        catch (e) { setErr(panelErrorText(e)); setWorking(false); }
+      };
+      return h(GcModal, {
+        title: state.title || '确认', busy: working, onClose,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: working, onClick: onClose }, '取消'),
+          h('button', { key: 'ok', type: 'button', className: `wcp-btn ${state.danger ? 'danger' : 'primary'}`, disabled: working, onClick: () => void fire() }, working ? '处理中…' : (state.confirmLabel || '确定')),
+        ],
+      },
+      h('div', { className: 'wcp-card-content' }, state.message || ''),
+      err ? h('div', { className: 'wcp-notice err', role: 'alert' }, err) : null);
+    }
+
+    function GrowthEditModal({ item, onClose, onSaved }) {
+      const initialScore = item.manualStrength !== null && item.manualStrength !== undefined ? String(item.manualStrength) : '';
+      const [label, setLabel] = useState(item.label || '');
+      const [category, setCategory] = useState(item.category || 'verbal');
+      const [keyText, setKeyText] = useState(item.key || '');
+      const [description, setDescription] = useState(item.description || '');
+      const [score, setScore] = useState(initialScore);
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const [askDelete, setAskDelete] = useState(false);
+      const dirty = label !== (item.label || '') || category !== (item.category || 'verbal') || keyText !== (item.key || '')
+        || description !== (item.description || '') || score !== initialScore;
+      const close = () => { if (saving) return; if (dirty && !window.confirm('还有未保存的修改，确定放弃吗？')) return; onClose(); };
+      const save = async () => {
+        if (saving) return;
+        const lab = label.trim();
+        if (!lab) { setError('标签不能为空'); return; }
+        if (lab.length > 80) { setError('标签不能超过 80 字'); return; }
+        const kt = keyText.trim();
+        if (!kt) { setError('关键词不能为空'); return; }
+        const sTrim = String(score).trim();
+        let scoreVal = null;
+        if (sTrim !== '') {
+          scoreVal = Number(sTrim);
+          if (!Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 1) { setError('强度必须是 0 到 1 之间的数字；留空=恢复自动'); return; }
+        }
+        setSaving(true); setError('');
+        try {
+          const patch = {};
+          if (lab !== (item.label || '')) patch.label = lab;
+          if (description !== (item.description || '')) patch.description = description;
+          if (category !== (item.category || 'verbal')) patch.category = category;
+          if (kt !== (item.key || '')) patch.key = kt;
+          if (Object.keys(patch).length) {
+            await api(`/persona/growth/${encodeURIComponent(item.id)}/edit`, { method: 'POST', body: patch });
+          }
+          const manualNow = item.manualStrength === null || item.manualStrength === undefined ? null : Number(item.manualStrength);
+          if (sTrim === '' && manualNow !== null) {
+            await api(`/persona/growth/${encodeURIComponent(item.id)}/score`, { method: 'POST', body: { strength: null } });
+          } else if (sTrim !== '' && (manualNow === null || Math.abs(scoreVal - manualNow) > 1e-9)) {
+            await api(`/persona/growth/${encodeURIComponent(item.id)}/score`, { method: 'POST', body: { strength: scoreVal } });
+          }
+          onSaved();
+        } catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      const remove = async () => {
+        if (saving) return;
+        setSaving(true); setError('');
+        try { await api(`/persona/growth/${encodeURIComponent(item.id)}/delete`, { method: 'POST', body: {} }); onSaved(); }
+        catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      return h(GcModal, {
+        title: '编辑成长特质', subtitle: `ID：${item.id} · 当前状态：${WCG_GROWTH_STATUS[item.status] || item.status}`, busy: saving, onClose: close,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: saving, onClick: close }, '取消'),
+          h('button', { key: 'save', type: 'button', className: 'wcp-btn primary', disabled: saving, onClick: () => void save() }, saving ? '保存中…' : '保存修改'),
+        ],
+      },
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-g-label' }, '标签（注入时显示的名字）'),
+        h('input', { id: 'wcg-g-label', type: 'text', value: label, maxLength: 80, disabled: saving, onChange: (e) => setLabel(e.target.value) })),
+      h('div', { className: 'wcp-field-row' },
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-g-cat' }, '类别'),
+          h('select', { id: 'wcg-g-cat', value: category, disabled: saving, onChange: (e) => setCategory(e.target.value) },
+            h('option', { value: 'verbal' }, '口癖 / 语气 / 相处方式'),
+            h('option', { value: 'interest' }, '兴趣 / 常聊话题'),
+            h('option', { value: 'self' }, '自我认知 / 目标'))),
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-g-key' }, '关键词（内部去重标识）'),
+          h('input', { id: 'wcg-g-key', type: 'text', value: keyText, maxLength: 40, disabled: saving, onChange: (e) => setKeyText(e.target.value) }),
+          h('div', { className: 'wcp-help' }, '改类别或关键词会变成另一个特质键；重名会被拒绝。'))),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-g-desc' }, '描述（可空）'),
+        h('textarea', { id: 'wcg-g-desc', style: { minHeight: 90 }, value: description, maxLength: 500, disabled: saving, onChange: (e) => setDescription(e.target.value) })),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-g-score' }, '强度（可手改，0 – 1）'),
+        h('div', { className: 'wcg-inline' },
+          h('input', { id: 'wcg-g-score', className: 'wcp-input', type: 'number', min: 0, max: 1, step: '0.01', value: score, disabled: saving, placeholder: `自动（${wcgScore(item.strengthAuto)}）`, onChange: (e) => setScore(e.target.value) }),
+          h('button', { type: 'button', className: 'wcp-btn sm', disabled: saving, onClick: () => setScore('') }, '恢复自动')),
+        h('div', { className: 'wcp-help' }, item.manualStrength !== null && item.manualStrength !== undefined
+          ? `当前为手改值 ${wcgScore(item.manualStrength)}（自动计算值 ${wcgScore(item.strengthAuto)}）。手改值不会再随证据衰减；留空并保存即恢复自动。`
+          : `当前按证据自动算：${wcgScore(item.strengthAuto)}。填入 0~1 的数字即手改覆盖；留空=自动。`)),
+      error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null,
+      h('div', { className: 'wcg-thin' },
+        askDelete
+          ? h('div', { className: 'wcp-notice err' },
+            h('div', null, '删除会连同这条特质的全部证据一起删掉，不可恢复。'),
+            h('div', { className: 'wcg-actions', style: { marginTop: 6 } },
+              h('button', { type: 'button', className: 'wcp-btn danger sm', disabled: saving, onClick: () => void remove() }, '确认删除'),
+              h('button', { type: 'button', className: 'wcp-btn sm', disabled: saving, onClick: () => setAskDelete(false) }, '再想想')))
+          : h('button', { type: 'button', className: 'wcp-btn danger sm', disabled: saving, onClick: () => setAskDelete(true) }, '删除这条特质')));
+    }
+
+    function GrowthCreateModal({ onClose, onSaved }) {
+      const [category, setCategory] = useState('interest');
+      const [label, setLabel] = useState('');
+      const [keyText, setKeyText] = useState('');
+      const [description, setDescription] = useState('');
+      const [text, setText] = useState('');
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const save = async () => {
+        if (saving) return;
+        const lab = label.trim();
+        if (!lab) { setError('标签不能为空'); return; }
+        if (lab.length > 80) { setError('标签不能超过 80 字'); return; }
+        setSaving(true); setError('');
+        try {
+          await api('/persona/growth', { method: 'POST', body: {
+            category, label: lab, key: keyText.trim() || lab, description, text: text.trim(), reason: '主人在侧栏新增成长特质',
+          } });
+          onSaved();
+        } catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      return h(GcModal, {
+        title: '新增成长特质', subtitle: '主人明说写下的一条；创建后即生效并锁定（不会被自动淡出）', busy: saving, onClose,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: saving, onClick: onClose }, '取消'),
+          h('button', { key: 'save', type: 'button', className: 'wcp-btn primary', disabled: saving, onClick: () => void save() }, saving ? '保存中…' : '创建并生效'),
+        ],
+      },
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-c-cat' }, '类别'),
+        h('select', { id: 'wcg-c-cat', value: category, disabled: saving, onChange: (e) => setCategory(e.target.value) },
+          h('option', { value: 'verbal' }, '口癖 / 语气 / 相处方式'),
+          h('option', { value: 'interest' }, '兴趣 / 常聊话题'),
+          h('option', { value: 'self' }, '自我认知 / 目标'))),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-c-label' }, '标签（注入时显示的名字）'),
+        h('input', { id: 'wcg-c-label', type: 'text', value: label, maxLength: 80, disabled: saving, placeholder: '例如：喜欢猫猫治愈视频', onChange: (e) => setLabel(e.target.value) })),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-c-key' }, '关键词（可空，留空用标签）'),
+        h('input', { id: 'wcg-c-key', type: 'text', value: keyText, maxLength: 40, disabled: saving, onChange: (e) => setKeyText(e.target.value) })),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-c-desc' }, '描述（可空）'),
+        h('textarea', { id: 'wcg-c-desc', style: { minHeight: 70 }, value: description, maxLength: 500, disabled: saving, onChange: (e) => setDescription(e.target.value) })),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-c-text' }, '对应的话（原文摘录，可空）'),
+        h('input', { id: 'wcg-c-text', type: 'text', value: text, maxLength: 300, disabled: saving, placeholder: '例如：我喜欢看猫猫治愈视频', onChange: (e) => setText(e.target.value) })),
+      error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null);
+    }
+
+    function GrowthLayerTab() {
+      const [data, setData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState('');
+      const [filter, setFilter] = useState('all');
+      const [query, setQuery] = useState('');
+      const [busy, setBusy] = useState('');
+      const [notice, setNotice] = useState(null);
+      const [detail, setDetail] = useState(null);
+      const [detailBusy, setDetailBusy] = useState('');
+      const [previewOpen, setPreviewOpen] = useState(false);
+      const [editItem, setEditItem] = useState(null);
+      const [createOpen, setCreateOpen] = useState(false);
+      const [confirmState, setConfirmState] = useState(null);
+      const reqRef = useRef(0);
+
+      const load = async (silent) => {
+        const id = ++reqRef.current;
+        if (!silent) setError('');
+        try {
+          const res = await api('/persona/growth');
+          if (id !== reqRef.current) return;
+          setData(res);
+          setError('');
+        } catch (e) {
+          if (id !== reqRef.current) return;
+          setError(panelErrorText(e));
+        } finally { if (id === reqRef.current) setLoading(false); }
+      };
+      useEffect(() => { void load(); }, []);
+
+      const afterChange = async (okText) => {
+        await load(true);
+        if (okText) setNotice({ tone: 'ok', text: okText });
+        window.dispatchEvent(new Event('whale-core:growth-changed'));
+      };
+      const refreshQuiet = (okText) => {
+        if (okText) setNotice({ tone: 'ok', text: okText });
+        void load(true);
+        window.dispatchEvent(new Event('whale-core:growth-changed'));
+      };
+      const run = async (key, fn, okText) => {
+        if (busy) return;
+        setBusy(key); setNotice(null);
+        try { await fn(); await afterChange(okText); }
+        catch (e) { setNotice({ tone: 'err', text: panelErrorText(e) }); }
+        finally { setBusy(''); }
+      };
+      const toggleDetail = async (id) => {
+        if (detail && detail.id === id) { setDetail(null); return; }
+        setDetailBusy(id);
+        try {
+          const res = await api(`/persona/growth/${encodeURIComponent(id)}`);
+          setDetail(res.trait || null);
+        } catch (e) { setNotice({ tone: 'err', text: panelErrorText(e) }); }
+        finally { setDetailBusy(''); }
+      };
+
+      if (loading && !data) return h('div', { className: 'wcp-card' }, '正在读取成长层…');
+      if (error && !data) return h(PanelState, { error: true, onRetry: () => void load() }, error);
+
+      const thresholds = data.thresholds || {};
+      const stats = data.stats || {};
+      const q = query.trim().toLowerCase();
+      const allItems = Array.isArray(data.items) ? data.items : [];
+      const items = allItems.filter((it) => {
+        if (filter !== 'all' && it.status !== filter) return false;
+        if (q && !`${it.label} ${it.traitKey} ${it.key} ${it.description}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const filters = [['all', '全部'], ['active', '生效'], ['candidate', '候选'], ['dormant', '休眠'], ['rejected', '已拒绝'], ['retired', '已退休']];
+      const enc = encodeURIComponent;
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        h('div', { className: 'wcp-summary' },
+          filters.map(([k, label]) => h('span', { key: k, className: 'wcp-stat' }, label, ' ', h('b', null, String(stats[k] || 0)))),
+          h('span', { className: 'wcp-help' }, data.enabled === false ? '成长层已在设置里关闭（不会注入）' : '生效中的特质会注入每次对话')),
+        h('div', { className: 'wcp-help' },
+          `转正门槛：强度 ≥ ${thresholds.active ?? '—'} · 出现 ≥ ${thresholds.activeMinOccurrences ?? '—'} 次 · 跨 ≥ ${thresholds.activeMinDistinctDays ?? '—'} 天；生效上限 ${thresholds.maxActive ?? '—'} 条；注入最多 ${thresholds.budgetItems ?? '—'} 条 / ${thresholds.budgetChars ?? '—'} 字。`,
+          ' 强度可手改；手改不会自动改状态，要生效请点「立即生效并锁定」或达标后「转正」。'),
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '实际注入预览（composeGrowth）'),
+            h('button', { type: 'button', className: 'wcp-btn sm', 'aria-expanded': previewOpen, onClick: () => setPreviewOpen((v) => !v) }, previewOpen ? '收起预览' : '展开预览')),
+          previewOpen ? (data.preview ? h('pre', { className: 'wcg-preview' }, data.preview) : h('div', { className: 'wcp-help' }, '当前没有生效的成长特质，不注入。')) : null),
+        h('div', { className: 'wcp-toolbar' },
+          h('div', { className: 'wcg-filter', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+            filters.map(([k, label]) => h('button', {
+              key: k, type: 'button', className: 'wcp-btn sm', 'aria-pressed': filter === k, disabled: !!busy,
+              onClick: () => setFilter(k),
+            }, `${label} ${stats[k] || 0}`))),
+          h('div', { className: 'wcp-search' },
+            h('input', { className: 'wcp-input', type: 'search', placeholder: '搜标签 / 关键词 / 描述', value: query, 'aria-label': '搜索成长特质', onChange: (e) => setQuery(e.target.value) })),
+          h('button', { type: 'button', className: 'wcp-btn primary', disabled: !!busy, onClick: () => setCreateOpen(true) }, '新增'),
+          h('button', { type: 'button', className: 'wcp-btn', disabled: !!busy, onClick: () => void run('recompute', () => api('/persona/growth/recompute', { method: 'POST', body: {} }), '已按当前参数重算') }, busy === 'recompute' ? '重算中…' : '重算')),
+        notice ? h('div', { className: `wcp-notice ${notice.tone === 'ok' ? 'ok' : 'err'}`, role: notice.tone === 'ok' ? 'status' : 'alert' }, notice.text) : null,
+        error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null,
+        items.length === 0
+          ? h('div', { className: 'wcp-state' }, allItems.length === 0 ? '还没有成长特质。' : '没有匹配当前筛选的成长特质。')
+          : h('div', { className: 'wcp-list' }, items.map((it) => {
+            const isDetail = detail && detail.id === it.id;
+            const catLabel = it.categoryLabel || WCG_GROWTH_CATEGORY[it.category] || it.category;
+            const isManual = it.manualStrength !== null && it.manualStrength !== undefined;
+            const eligibleTip = `未达转正门槛：需 强度≥${thresholds.active}、出现≥${thresholds.activeMinOccurrences}次、跨≥${thresholds.activeMinDistinctDays}天；可手改强度或直接锁定生效`;
+            return h('div', { key: it.id, className: 'wcp-card' },
+              h('div', { className: 'wcp-card-top' },
+                h('div', { className: 'wcg-actions' },
+                  h('span', { className: `wcp-badge ${wcgTone(it.status)}` }, WCG_GROWTH_STATUS[it.status] || it.status),
+                  h('span', { className: 'wcp-badge' }, catLabel),
+                  it.locked ? h('span', { className: 'wcp-badge brand' }, it.lockExpired ? '锁定已过期' : '已锁定') : null,
+                  isManual ? h('span', { className: 'wcg-manual' }, `手改强度 ${wcgScore(it.manualStrength)}（自动 ${wcgScore(it.strengthAuto)}）`) : null),
+                h('div', { className: 'wcp-meta' }, `强度 ${wcgScore(it.strength)} · 出现 ${it.occurrences} 次 · ${it.distinctDays} 天`)),
+              h('h3', { className: 'wcp-card-title' }, it.label || it.key),
+              it.description ? h('p', { className: 'wcp-card-content' }, it.description) : null,
+              h('div', { className: 'wcp-meta' },
+                h('span', null, `key: ${it.traitKey || it.key || '—'}`),
+                h('span', null, `最近证据：${wcgWhen(it.lastEvidenceAt)}`),
+                it.activatedAt ? h('span', null, `生效：${wcgWhen(it.activatedAt)}`) : null),
+              h('div', { className: 'wcg-actions' },
+                h('button', { type: 'button', className: 'wcp-btn sm', disabled: detailBusy === it.id, 'aria-expanded': isDetail, onClick: () => void toggleDetail(it.id) },
+                  detailBusy === it.id ? '读取中…' : (isDetail ? '收起证据' : '看证据')),
+                it.status !== 'active' ? h('button', {
+                  type: 'button', className: 'wcp-btn sm primary', disabled: !!busy || !it.canApprove, title: it.canApprove ? '' : eligibleTip,
+                  onClick: () => void run('approve:' + it.id, () => api(`/persona/growth/${enc(it.id)}/approve`, { method: 'POST', body: { reason: '主人点击转正' } }), '已转正'),
+                }, '转正') : null,
+                (it.status === 'active' && it.locked)
+                  ? h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void run('lock:' + it.id, () => api(`/persona/growth/${enc(it.id)}/lock`, { method: 'POST', body: { locked: false, reason: '主人解锁' } }), '已解锁') }, '解锁')
+                  : h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void run('lock:' + it.id, () => api(`/persona/growth/${enc(it.id)}/lock`, { method: 'POST', body: { locked: true, reason: '主人锁定生效' } }), it.status === 'active' ? '已锁定' : '已生效并锁定') },
+                    it.status === 'active' ? '锁定' : (it.status === 'rejected' ? '重新启用并锁定' : '立即生效并锁定')),
+                h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => setEditItem(it) }, '编辑'),
+                it.status !== 'rejected' ? h('button', {
+                  type: 'button', className: 'wcp-btn sm', disabled: !!busy,
+                  onClick: () => setConfirmState({
+                    title: '拒绝成长特质',
+                    message: `将「${it.label}」标记为已拒绝${it.status === 'active' ? '并下线' : ''}？之后可以在列表里点「重新启用并锁定」恢复。`,
+                    confirmLabel: '拒绝', danger: true,
+                    onConfirm: async () => {
+                      await api(`/persona/growth/${enc(it.id)}/reject`, { method: 'POST', body: { reason: '主人拒绝' } });
+                      await afterChange('已拒绝');
+                    },
+                  }),
+                }, it.status === 'active' ? '拒绝并下线' : '拒绝') : null),
+              isDetail ? h('div', { className: 'wcg-evidence' },
+                (detail.evidence && detail.evidence.length)
+                  ? detail.evidence.map((ev) => h('div', { key: ev.id, className: 'wcg-ev' },
+                    h('div', null, `${wcgWhen(ev.at)} · ${ev.sign > 0 ? '正证' : '反证'} · b=${ev.b} · ${ev.source || '—'}${ev.locked ? ' · 锁定' : ''}`),
+                    h('div', { className: 'q' }, ev.quote || '（无原文摘录）')))
+                  : h('div', { className: 'wcp-help' }, '这条还没有证据；手改强度、锁定状态仍会生效并留审计。')) : null);
+          })),
+        editItem ? h(GrowthEditModal, {
+          item: editItem,
+          onClose: () => setEditItem(null),
+          onSaved: () => { setEditItem(null); refreshQuiet('已保存'); },
+        }) : null,
+        createOpen ? h(GrowthCreateModal, {
+          onClose: () => setCreateOpen(false),
+          onSaved: () => { setCreateOpen(false); refreshQuiet('已新增并生效'); },
+        }) : null,
+        confirmState ? h(GcConfirmModal, { state: confirmState, onClose: () => setConfirmState(null) }) : null);
+    }
+
+    function RelationshipTraitEditModal({ platform, personId, trait, onClose, onSaved }) {
+      const initialScore = trait.manualStrength !== null && trait.manualStrength !== undefined ? String(trait.manualStrength) : '';
+      const [kind, setKind] = useState(trait.kind || 'topic');
+      const [value, setValue] = useState(trait.value || '');
+      const [label, setLabel] = useState(trait.label || '');
+      const [score, setScore] = useState(initialScore);
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const dirty = kind !== (trait.kind || 'topic') || value !== (trait.value || '') || label !== (trait.label || '') || score !== initialScore;
+      const close = () => { if (saving) return; if (dirty && !window.confirm('还有未保存的修改，确定放弃吗？')) return; onClose(); };
+      const enc = encodeURIComponent;
+      const save = async () => {
+        if (saving) return;
+        const v = value.trim();
+        if (!v) { setError('值不能为空'); return; }
+        const sTrim = String(score).trim();
+        let scoreVal = null;
+        if (sTrim !== '') {
+          scoreVal = Number(sTrim);
+          if (!Number.isFinite(scoreVal) || scoreVal < 0 || scoreVal > 1) { setError('强度必须是 0 到 1 之间的数字；留空=恢复自动'); return; }
+        }
+        setSaving(true); setError('');
+        try {
+          const patch = {};
+          if (kind !== (trait.kind || 'topic')) patch.kind = kind;
+          if (v !== (trait.value || '')) patch.value = v;
+          if (label !== (trait.label || '')) patch.label = label.trim() || v;
+          if (Object.keys(patch).length) {
+            await api(`/persona/relationships/${enc(platform)}/${enc(personId)}/traits/${enc(trait.id)}/edit`, { method: 'POST', body: patch });
+          }
+          const manualNow = trait.manualStrength === null || trait.manualStrength === undefined ? null : Number(trait.manualStrength);
+          if (sTrim === '' && manualNow !== null) {
+            await api(`/persona/relationships/${enc(platform)}/${enc(personId)}/traits/${enc(trait.id)}/score`, { method: 'POST', body: { strength: null } });
+          } else if (sTrim !== '' && (manualNow === null || Math.abs(scoreVal - manualNow) > 1e-9)) {
+            await api(`/persona/relationships/${enc(platform)}/${enc(personId)}/traits/${enc(trait.id)}/score`, { method: 'POST', body: { strength: scoreVal } });
+          }
+          onSaved();
+        } catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      return h(GcModal, {
+        title: '编辑关系特质', subtitle: `ID：${trait.id} · 当前状态：${WCG_REL_STATUS[trait.status] || trait.status}`, busy: saving, onClose: close,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: saving, onClick: close }, '取消'),
+          h('button', { key: 'save', type: 'button', className: 'wcp-btn primary', disabled: saving, onClick: () => void save() }, saving ? '保存中…' : '保存修改'),
+        ],
+      },
+      h('div', { className: 'wcp-field-row' },
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rt-kind' }, '类别'),
+          h('select', { id: 'wcg-rt-kind', value: kind, disabled: saving, onChange: (e) => setKind(e.target.value) },
+            h('option', { value: 'topic' }, '共同话题'),
+            h('option', { value: 'style' }, '相处方式'),
+            h('option', { value: 'sensitivity' }, '敏感话题'))),
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rt-value' }, '值（用于去重）'),
+          h('input', { id: 'wcg-rt-value', type: 'text', value, maxLength: 60, disabled: saving, onChange: (e) => setValue(e.target.value) }))),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rt-label' }, '标签（注入时显示的名字）'),
+        h('input', { id: 'wcg-rt-label', type: 'text', value: label, maxLength: 80, disabled: saving, onChange: (e) => setLabel(e.target.value) })),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rt-score' }, '强度（可手改，0 – 1）'),
+        h('div', { className: 'wcg-inline' },
+          h('input', { id: 'wcg-rt-score', className: 'wcp-input', type: 'number', min: 0, max: 1, step: '0.01', value: score, disabled: saving, placeholder: `自动（${wcgScore(trait.strengthAuto)}）`, onChange: (e) => setScore(e.target.value) }),
+          h('button', { type: 'button', className: 'wcp-btn sm', disabled: saving, onClick: () => setScore('') }, '恢复自动')),
+        h('div', { className: 'wcp-help' }, trait.manualStrength !== null && trait.manualStrength !== undefined
+          ? `当前为手改值 ${wcgScore(trait.manualStrength)}（自动 ${wcgScore(trait.strengthAuto)}）；留空并保存即恢复自动。`
+          : `当前按证据自动算：${wcgScore(trait.strengthAuto)}；填入 0~1 即手改覆盖。`)),
+      error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null);
+    }
+
+    function RelationshipProfileModal({ rel, onClose, onSaved }) {
+      const [displayName, setDisplayName] = useState(rel.displayName || '');
+      const [isOwner, setIsOwner] = useState(!!rel.isOwner);
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const dirty = displayName !== (rel.displayName || '') || isOwner !== !!rel.isOwner;
+      const close = () => { if (saving) return; if (dirty && !window.confirm('还有未保存的修改，确定放弃吗？')) return; onClose(); };
+      const enc = encodeURIComponent;
+      const save = async () => {
+        if (saving) return;
+        setSaving(true); setError('');
+        try {
+          await api(`/persona/relationships/${enc(rel.platform)}/${enc(rel.personId)}/edit`, { method: 'POST', body: {
+            displayName: displayName.trim(), isOwner, reason: '主人在侧栏编辑关系资料',
+          } });
+          onSaved();
+        } catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      return h(GcModal, {
+        title: '编辑关系资料', subtitle: `${rel.platform} · ${rel.personId}`, busy: saving, onClose: close,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: saving, onClick: close }, '取消'),
+          h('button', { key: 'save', type: 'button', className: 'wcp-btn primary', disabled: saving, onClick: () => void save() }, saving ? '保存中…' : '保存修改'),
+        ],
+      },
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rp-name' }, '显示名（留空则不修改）'),
+        h('input', { id: 'wcg-rp-name', type: 'text', value: displayName, maxLength: 80, disabled: saving, onChange: (e) => setDisplayName(e.target.value) })),
+      h('label', { className: 'wcp-check' },
+        h('input', { type: 'checkbox', checked: isOwner, disabled: saving, onChange: (e) => setIsOwner(e.target.checked) }),
+        '这是我的主人（主人有先验与 0.8 亲近度保底）'),
+      h('div', { className: 'wcp-help' }, '若要把「主人」标记取消，也可以在这里取消勾选保存。'),
+      error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null);
+    }
+
+    function RelationshipNewModal({ onClose, onSaved }) {
+      const [platform, setPlatform] = useState('qq');
+      const [personId, setPersonId] = useState('');
+      const [displayName, setDisplayName] = useState('');
+      const [isOwner, setIsOwner] = useState(false);
+      const [pinned, setPinned] = useState(false);
+      const [saving, setSaving] = useState(false);
+      const [error, setError] = useState('');
+      const save = async () => {
+        if (saving) return;
+        const pid = personId.trim();
+        if (!pid) { setError('账号 / personId 不能为空'); return; }
+        setSaving(true); setError('');
+        try {
+          await api('/persona/relationships', { method: 'POST', body: {
+            platform, personId: pid, displayName: displayName.trim(), isOwner, pinned, reason: '主人在侧栏手动新建关系',
+          } });
+          onSaved({ platform, personId: pid });
+        } catch (e) { setError(panelErrorText(e)); setSaving(false); }
+      };
+      return h(GcModal, {
+        title: '新建关系', subtitle: '手动建档只建档案，不产生假信号；之后真实互动会慢慢长分数', busy: saving, onClose,
+        footer: [
+          h('button', { key: 'cancel', type: 'button', className: 'wcp-btn', disabled: saving, onClick: onClose }, '取消'),
+          h('button', { key: 'save', type: 'button', className: 'wcp-btn primary', disabled: saving, onClick: () => void save() }, saving ? '创建中…' : '创建关系'),
+        ],
+      },
+      h('div', { className: 'wcp-field-row' },
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rn-plat' }, '平台'),
+          h('select', { id: 'wcg-rn-plat', value: platform, disabled: saving, onChange: (e) => setPlatform(e.target.value) },
+            h('option', { value: 'qq' }, 'QQ'),
+            h('option', { value: 'bili' }, 'B站'),
+            h('option', { value: 'qzone' }, 'QQ 空间'))),
+        h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rn-pid' }, '账号 / personId'),
+          h('input', { id: 'wcg-rn-pid', type: 'text', value: personId, maxLength: 80, disabled: saving, placeholder: '例如 QQ 号', onChange: (e) => setPersonId(e.target.value) }))),
+      h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rn-name' }, '显示名（可空）'),
+        h('input', { id: 'wcg-rn-name', type: 'text', value: displayName, maxLength: 80, disabled: saving, onChange: (e) => setDisplayName(e.target.value) })),
+      h('label', { className: 'wcp-check' },
+        h('input', { type: 'checkbox', checked: isOwner, disabled: saving, onChange: (e) => setIsOwner(e.target.checked) }),
+        '这是主人（主人有先验与 0.8 亲近度保底）'),
+      h('label', { className: 'wcp-check' },
+        h('input', { type: 'checkbox', checked: pinned, disabled: saving, onChange: (e) => setPinned(e.target.checked) }),
+        '固定保留（不自动归档）'),
+      error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null);
+    }
+
+    function RelationshipLayerTab() {
+      const [listData, setListData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState('');
+      const [sel, setSel] = useState(null);
+      const [detailRes, setDetailRes] = useState(null);
+      const [detailLoading, setDetailLoading] = useState(false);
+      const [detailError, setDetailError] = useState('');
+      const [busy, setBusy] = useState('');
+      const [notice, setNotice] = useState(null);
+      const [tick, setTick] = useState(0);
+      const [newOpen, setNewOpen] = useState(false);
+      const [profileOpen, setProfileOpen] = useState(false);
+      const [traitEdit, setTraitEdit] = useState(null);
+      const [confirmState, setConfirmState] = useState(null);
+      const [locksDraft, setLocksDraft] = useState({ address: '', boundaries: [], preferences: [] });
+      const [newBoundary, setNewBoundary] = useState('');
+      const [newPref, setNewPref] = useState('');
+      const [closenessInput, setClosenessInput] = useState('');
+      const [warmthInput, setWarmthInput] = useState('');
+      const [openTraitEv, setOpenTraitEv] = useState('');
+      const listReq = useRef(0);
+      const enc = encodeURIComponent;
+
+      const loadList = async (prefer) => {
+        const id = ++listReq.current;
+        setError('');
+        try {
+          const res = await api('/persona/relationships');
+          if (id !== listReq.current) return;
+          setListData(res);
+          const items = Array.isArray(res.items) ? res.items : [];
+          setSel((cur) => {
+            if (prefer && items.some((x) => x.platform === prefer.platform && x.personId === prefer.personId)) return prefer;
+            if (cur && items.some((x) => x.platform === cur.platform && x.personId === cur.personId)) return cur;
+            if (items.length) return { platform: items[0].platform, personId: items[0].personId };
+            return null;
+          });
+        } catch (e) { if (id === listReq.current) setError(panelErrorText(e)); }
+        finally { if (id === listReq.current) setLoading(false); }
+      };
+      useEffect(() => { void loadList(); }, []);
+
+      useEffect(() => {
+        if (!sel) { setDetailRes(null); setDetailError(''); return undefined; }
+        let alive = true;
+        setDetailLoading(true); setDetailError('');
+        api(`/persona/relationships/${enc(sel.platform)}/${enc(sel.personId)}`).then((res) => {
+          if (!alive) return;
+          setDetailRes(res);
+          const r = res.relationship || {};
+          const lk = r.locked || {};
+          setLocksDraft({ address: lk.address || '', boundaries: [...(lk.boundaries || [])], preferences: [...(lk.preferences || [])] });
+          setNewBoundary(''); setNewPref('');
+          setClosenessInput(r.manualCloseness !== null && r.manualCloseness !== undefined ? String(r.manualCloseness) : '');
+          setWarmthInput(r.manualWarmth !== null && r.manualWarmth !== undefined ? String(r.manualWarmth) : '');
+          setOpenTraitEv('');
+        }).catch((e) => { if (alive) { setDetailError(panelErrorText(e)); setDetailRes(null); } })
+          .finally(() => { if (alive) setDetailLoading(false); });
+        return () => { alive = false; };
+      }, [sel && sel.platform, sel && sel.personId, tick]);
+
+      const refreshAfter = async (okText) => {
+        await loadList();
+        setTick((t) => t + 1);
+        if (okText) setNotice({ tone: 'ok', text: okText });
+        window.dispatchEvent(new Event('whale-core:growth-changed'));
+      };
+      const run = async (key, fn, okText) => {
+        if (busy) return;
+        setBusy(key); setNotice(null);
+        try { await fn(); await refreshAfter(okText); }
+        catch (e) { setNotice({ tone: 'err', text: panelErrorText(e) }); }
+        finally { setBusy(''); }
+      };
+      const afterModal = (okText) => {
+        if (okText) setNotice({ tone: 'ok', text: okText });
+        void loadList();
+        setTick((t) => t + 1);
+        window.dispatchEvent(new Event('whale-core:growth-changed'));
+      };
+
+      if (loading && !listData) return h('div', { className: 'wcp-card' }, '正在读取关系层…');
+      if (error && !listData) return h(PanelState, { error: true, onRetry: () => void loadList() }, error);
+
+      const items = Array.isArray(listData.items) ? listData.items : [];
+      const rel = detailRes && detailRes.relationship ? detailRes.relationship : null;
+      const relBase = rel ? `/persona/relationships/${enc(rel.platform)}/${enc(rel.personId)}` : '';
+      const lk = (rel && rel.locked) || { address: null, boundaries: [], preferences: [] };
+      const lockDirty = !!rel && (locksDraft.address.trim() !== (lk.address || '')
+        || JSON.stringify(locksDraft.boundaries) !== JSON.stringify(lk.boundaries || [])
+        || JSON.stringify(locksDraft.preferences) !== JSON.stringify(lk.preferences || []));
+      const scoreDirty = !!rel && (closenessInput !== (rel.manualCloseness !== null && rel.manualCloseness !== undefined ? String(rel.manualCloseness) : '')
+        || warmthInput !== (rel.manualWarmth !== null && rel.manualWarmth !== undefined ? String(rel.manualWarmth) : ''));
+      const addBoundary = () => {
+        const v = newBoundary.trim();
+        if (!v) return;
+        if (v.length > 80) { setNotice({ tone: 'err', text: '每条锁定项最长 80 字' }); return; }
+        setLocksDraft((d) => ({ ...d, boundaries: d.boundaries.includes(v) ? d.boundaries : [...d.boundaries, v] }));
+        setNewBoundary('');
+      };
+      const addPref = () => {
+        const v = newPref.trim();
+        if (!v) return;
+        if (v.length > 80) { setNotice({ tone: 'err', text: '每条锁定项最长 80 字' }); return; }
+        setLocksDraft((d) => ({ ...d, preferences: d.preferences.includes(v) ? d.preferences : [...d.preferences, v] }));
+        setNewPref('');
+      };
+      const saveLocks = () => {
+        if (!rel || busy || !lockDirty) return;
+        void run('locks', () => api(`${relBase}/locks`, { method: 'POST', body: {
+          address: locksDraft.address.trim(), boundaries: locksDraft.boundaries, preferences: locksDraft.preferences, reason: '主人在侧栏修改锁定项',
+        } }), '锁定项已保存');
+      };
+      const saveScores = () => {
+        if (!rel || busy) return;
+        const clS = closenessInput.trim(); const waS = warmthInput.trim();
+        let cl = null; let wa = null;
+        if (clS !== '') { cl = Number(clS); if (!Number.isFinite(cl) || cl < 0 || cl > 1) { setNotice({ tone: 'err', text: '亲近度必须是 0 到 1 之间的数字（留空=自动）' }); return; } }
+        if (waS !== '') { wa = Number(waS); if (!Number.isFinite(wa) || wa < -1 || wa > 1) { setNotice({ tone: 'err', text: '温度必须是 -1 到 1 之间的数字（留空=自动）' }); return; } }
+        void run('score', () => api(`${relBase}/score`, { method: 'POST', body: { closeness: cl, warmth: wa, reason: '主人在侧栏手改关系分数' } }), '分数已保存');
+      };
+      const traitAction = (t, action, body, okText) => run('trait:' + t.id + ':' + action, () => api(`${relBase}/traits/${enc(t.id)}/${action}`, { method: 'POST', body: body || {} }), okText);
+
+      const detail = rel ? h('div', { className: 'wcg-panel' },
+        h('div', { className: 'wcg-subhead' },
+          h('div', { className: 'wcg-actions' },
+            h('h3', { style: { fontSize: 17 } }, rel.displayName || rel.personId),
+            h('span', { className: 'wcp-badge' }, `${rel.platform} · ${rel.personId}`),
+            rel.isOwner ? h('span', { className: 'wcp-badge brand' }, '主人') : null,
+            rel.pinned ? h('span', { className: 'wcp-badge' }, '已固定') : null,
+            rel.archived ? h('span', { className: 'wcp-badge idle' }, '已归档') : null),
+          h('div', { className: 'wcg-actions' },
+            h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => setProfileOpen(true) }, '编辑资料'),
+            h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void run('pin', () => api(`${relBase}/pin`, { method: 'POST', body: { pinned: !rel.pinned } }), rel.pinned ? '已取消固定' : '已固定') }, rel.pinned ? '取消固定' : '固定'),
+            rel.archived
+              ? h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void run('archive', () => api(`${relBase}/reactivate`, { method: 'POST', body: { reason: '主人在侧栏重新激活' } }), '已重新激活') }, '重新激活')
+              : h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void run('archive', () => api(`${relBase}/archive`, { method: 'POST', body: { reason: '主人在侧栏归档' } }), '已归档') }, '归档'))),
+        rel.archived ? h('div', { className: 'wcp-notice' }, rel.archiveSummary ? `归档摘要：${rel.archiveSummary}（${wcgWhen(rel.archivedAt)}）` : `已归档（${wcgWhen(rel.archivedAt)}）`) : null,
+        h('div', { className: 'wcg-metrics' },
+          h('div', { className: 'wcg-metric' },
+            h('small', null, `亲近度 · ${rel.closenessTier || '—'}${rel.manualCloseness !== null && rel.manualCloseness !== undefined ? ' · 手改' : ''}`),
+            h('b', null, wcgScore(rel.closeness)),
+            h('div', { className: 'wcg-bar' }, h('i', { style: { width: `${Math.round(Math.min(1, Math.max(0, Number(rel.closeness) || 0)) * 100)}%` } })),
+            h('small', null, rel.manualCloseness !== null && rel.manualCloseness !== undefined ? `自动值 ${wcgScore(rel.closenessAuto)}` : `自动计算 ${wcgScore(rel.closenessAuto)}`)),
+          h('div', { className: 'wcg-metric' },
+            h('small', null, `温度 · ${rel.warmthTier || '—'}${rel.manualWarmth !== null && rel.manualWarmth !== undefined ? ' · 手改' : ''}`),
+            h('b', null, wcgScore(rel.warmth)),
+            h('div', { className: 'wcg-bar' }, h('i', { style: { width: `${Math.round(((Number(rel.warmth) || 0) + 1) / 2 * 100)}%` } })),
+            h('small', null, rel.manualWarmth !== null && rel.manualWarmth !== undefined ? `自动值 ${wcgScore(rel.warmthAuto)}` : `自动计算 ${wcgScore(rel.warmthAuto)}`)),
+          h('div', { className: 'wcg-metric' },
+            h('small', null, '互动次数'),
+            h('b', null, String(rel.interactionCount || 0)),
+            h('small', null, `首次互动 ${wcgWhen(rel.firstMetAt)}`)),
+          h('div', { className: 'wcg-metric' },
+            h('small', null, '最近互动'),
+            h('b', { style: { fontSize: 13 } }, wcgWhen(rel.lastInteractionAt)),
+            h('small', null, `建档 ${wcgWhen(rel.createdAt)}`))),
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' }, h('h3', null, '分数（可手改）'), h('span', { className: 'wcp-help' }, '手改值覆盖自动计算、不随证据衰减；留空保存即恢复自动')),
+          h('div', { className: 'wcg-inline' },
+            h('label', { className: 'wcp-help', htmlFor: 'wcg-rel-closeness' }, '亲近度 0–1'),
+            h('input', { id: 'wcg-rel-closeness', className: 'wcp-input', style: { maxWidth: 150 }, type: 'number', min: 0, max: 1, step: '0.01', value: closenessInput, placeholder: `自动 ${wcgScore(rel.closenessAuto)}`, onChange: (e) => setClosenessInput(e.target.value) }),
+            h('label', { className: 'wcp-help', htmlFor: 'wcg-rel-warmth' }, '温度 -1–1'),
+            h('input', { id: 'wcg-rel-warmth', className: 'wcp-input', style: { maxWidth: 150 }, type: 'number', min: -1, max: 1, step: '0.01', value: warmthInput, placeholder: `自动 ${wcgScore(rel.warmthAuto)}`, onChange: (e) => setWarmthInput(e.target.value) }),
+            h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => { setClosenessInput(''); setWarmthInput(''); } }, '清空=恢复自动'),
+            h('button', { type: 'button', className: 'wcp-btn primary sm', disabled: !!busy || !scoreDirty, onClick: () => saveScores() }, busy === 'score' ? '保存中…' : '保存分数')),
+          h('div', { className: 'wcp-help' }, `自动计算值：亲近度 ${wcgScore(rel.closenessAuto)}、温度 ${wcgScore(rel.warmthAuto)}。留空保存会清掉手改覆盖，回到自动；要改就填数字再保存。`)),
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' }, h('h3', null, '实际注入预览（composeRelationship）'), detailRes.composed ? h('span', { className: 'wcp-badge ok' }, '会注入') : h('span', { className: 'wcp-badge idle' }, '当前不注入')),
+          detailRes.composed ? h('pre', { className: 'wcg-preview' }, detailRes.composed) : h('div', { className: 'wcp-help' }, rel.archived ? '已归档，不注入。' : '当前不会注入（开关关闭或预算为空）。')),
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' }, h('h3', null, '锁定项（可直接改）'), lockDirty ? h('span', { className: 'wcp-badge warn' }, '有未保存修改') : null),
+          h('div', { className: 'wcp-field' }, h('label', { htmlFor: 'wcg-rel-addr' }, '称呼（留空=没有）'),
+            h('input', { id: 'wcg-rel-addr', type: 'text', value: locksDraft.address, maxLength: 80, disabled: !!busy, onChange: (e) => setLocksDraft((d) => ({ ...d, address: e.target.value })) })),
+          h('div', { className: 'wcp-field' }, h('div', { className: 'wcp-field-label' }, '雷点 / 边界（不会主动踩）'),
+            h('div', { className: 'wcg-taglist' },
+              locksDraft.boundaries.length ? locksDraft.boundaries.map((b, i) => h('span', { key: i, className: 'wcg-tag' }, b,
+                h('button', { type: 'button', 'aria-label': `移除雷点 ${b}`, onClick: () => setLocksDraft((d) => ({ ...d, boundaries: d.boundaries.filter((_, idx) => idx !== i) })) }, '×')))
+                : h('span', { className: 'wcp-help' }, '还没有')),
+            h('div', { className: 'wcg-inline' },
+              h('input', { className: 'wcp-input', type: 'text', value: newBoundary, maxLength: 80, placeholder: '加一条雷点，回车添加', onChange: (e) => setNewBoundary(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addBoundary(); } } }),
+              h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy || !newBoundary.trim(), onClick: addBoundary }, '添加'))),
+          h('div', { className: 'wcp-field' }, h('div', { className: 'wcp-field-label' }, '偏好（明确说过喜欢的）'),
+            h('div', { className: 'wcg-taglist' },
+              locksDraft.preferences.length ? locksDraft.preferences.map((b, i) => h('span', { key: i, className: 'wcg-tag' }, b,
+                h('button', { type: 'button', 'aria-label': `移除偏好 ${b}`, onClick: () => setLocksDraft((d) => ({ ...d, preferences: d.preferences.filter((_, idx) => idx !== i) })) }, '×')))
+                : h('span', { className: 'wcp-help' }, '还没有')),
+            h('div', { className: 'wcg-inline' },
+              h('input', { className: 'wcp-input', type: 'text', value: newPref, maxLength: 80, placeholder: '加一条偏好，回车添加', onChange: (e) => setNewPref(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addPref(); } } }),
+              h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy || !newPref.trim(), onClick: addPref }, '添加'))),
+          h('div', { className: 'wcg-actions' },
+            h('button', { type: 'button', className: 'wcp-btn primary', disabled: !!busy || !lockDirty, onClick: () => saveLocks() }, busy === 'locks' ? '保存中…' : '保存锁定项'),
+            lockDirty ? h('button', { type: 'button', className: 'wcp-btn', disabled: !!busy, onClick: () => setLocksDraft({ address: lk.address || '', boundaries: [...(lk.boundaries || [])], preferences: [...(lk.preferences || [])] }) }, '还原') : null)),
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' }, h('h3', null, '关系特质'), h('span', { className: 'wcp-help' }, `共 ${(rel.traits || []).length} 条`)),
+          (rel.traits || []).length === 0
+            ? h('div', { className: 'wcp-help' }, '还没有关系特质。真实互动里反复出现的话题 / 相处方式 / 敏感点会在这里冒出来。')
+            : h('div', { className: 'wcp-list' }, rel.traits.map((t) => {
+              const isEvOpen = openTraitEv === t.id;
+              const manual = t.manualStrength !== null && t.manualStrength !== undefined;
+              return h('div', { key: t.id, className: 'wcp-card' },
+                h('div', { className: 'wcp-card-top' },
+                  h('div', { className: 'wcg-actions' },
+                    h('span', { className: `wcp-badge ${wcgTone(t.status)}` }, WCG_REL_STATUS[t.status] || t.status),
+                    h('span', { className: 'wcp-badge' }, WCG_REL_TRAIT_KIND[t.kind] || t.kind),
+                    t.locked ? h('span', { className: 'wcp-badge brand' }, '已锁定') : null,
+                    manual ? h('span', { className: 'wcg-manual' }, `手改强度 ${wcgScore(t.manualStrength)}（自动 ${wcgScore(t.strengthAuto)}）`) : null),
+                  h('div', { className: 'wcp-meta' }, `强度 ${wcgScore(t.strength)} · 出现 ${t.occurrences} 次 · ${t.distinctDays} 天`)),
+                h('h3', { className: 'wcp-card-title' }, t.label || t.value),
+                h('div', { className: 'wcp-meta' },
+                  h('span', null, `key: ${t.traitKey || t.key || '—'}`),
+                  h('span', null, `最近证据：${wcgWhen(t.lastEvidenceAt)}`)),
+                h('div', { className: 'wcg-actions' },
+                  h('button', { type: 'button', className: 'wcp-btn sm', 'aria-expanded': isEvOpen, onClick: () => setOpenTraitEv(isEvOpen ? '' : t.id) }, isEvOpen ? '收起证据' : `看证据 ${(t.evidence || []).length}`),
+                  t.status !== 'active' ? h('button', { type: 'button', className: 'wcp-btn sm primary', disabled: !!busy || !t.canApprove, title: t.canApprove ? '' : '未达通过门槛（强度、次数、跨天不足）；可手改强度或直接锁定生效', onClick: () => void traitAction(t, 'approve', {}, '已通过') }, '通过') : null,
+                  (t.status === 'active' && t.locked)
+                    ? h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void traitAction(t, 'unlock', {}, '已解锁') }, '解锁')
+                    : h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void traitAction(t, 'lock', {}, t.status === 'active' ? '已锁定' : '已锁定生效') }, t.status === 'active' ? '锁定' : '锁定生效'),
+                  h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => setTraitEdit(t) }, '编辑'),
+                  t.status !== 'rejected' ? h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!busy, onClick: () => void traitAction(t, 'reject', { reason: '主人拒绝' }, '已拒绝') }, t.status === 'active' ? '拒绝并下线' : '拒绝') : null,
+                  h('button', { type: 'button', className: 'wcp-btn sm danger', disabled: !!busy, onClick: () => setConfirmState({
+                    title: '删除关系特质', message: `删除「${t.label || t.value}」会连同它的全部证据一起删掉，不可恢复。`, confirmLabel: '删除', danger: true,
+                    onConfirm: async () => { await api(`${relBase}/traits/${enc(t.id)}/delete`, { method: 'POST', body: {} }); await refreshAfter('已删除'); },
+                  }) }, '删除')),
+                isEvOpen ? h('div', { className: 'wcg-evidence' },
+                  (t.evidence && t.evidence.length)
+                    ? t.evidence.map((ev) => h('div', { key: ev.id, className: 'wcg-ev' },
+                      h('div', null, `${wcgWhen(ev.at)} · ${ev.sign > 0 ? '正证' : '反证'} · b=${ev.b} · ${ev.source || '—'}${ev.locked ? ' · 锁定' : ''}`),
+                      h('div', { className: 'q' }, ev.quote || '（无原文摘录）')))
+                    : h('div', { className: 'wcp-help' }, '这条还没有证据；手改强度仍会生效并留审计。')) : null);
+            }))),
+        (() => {
+          const signals = (rel.signals || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 20);
+          const evidence = (rel.evidence || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 20);
+          return h('div', { className: 'wcg-panel' },
+            h('div', { className: 'wcg-subhead' }, h('h3', null, '最近信号 / 证据'), h('span', { className: 'wcp-help' }, `信号 ${(rel.signals || []).length} 条 · 证据 ${(rel.evidence || []).length} 条（最多显示最近 20 条）`)),
+            signals.length === 0 && evidence.length === 0 ? h('div', { className: 'wcp-help' }, '还没有信号与证据；真实互动后会出现在这里。') : null,
+            signals.map((s) => h('div', { key: s.id, className: 'wcg-ev' },
+              h('div', null, `${wcgWhen(s.at)} · 信号 · ${WCG_REL_CATEGORY[s.category] || s.category}${s.b !== null && s.b !== undefined ? ` · b=${s.b}` : ''}${s.sign !== null && s.sign !== undefined ? ` · ${s.sign > 0 ? '+' : '-'}` : ''}`),
+              h('div', { className: 'q' }, s.text || '（无原文）'))),
+            evidence.map((e) => h('div', { key: e.id, className: 'wcg-ev' },
+              h('div', null, `${wcgWhen(e.at)} · 证据 · ${e.target === 'warmth' ? '温度' : '亲近度'} · b=${e.b} · ${e.sign > 0 ? '+' : '-'} · ${WCG_REL_CATEGORY[e.category] || e.category || '—'}`),
+              h('div', { className: 'q' }, e.quote || '（无原文）'))));
+        })(),
+        h('div', { className: 'wcg-panel wcg-danger' },
+          h('div', { className: 'wcg-subhead' }, h('h3', null, '危险区'), h('span', { className: 'wcp-help' }, '都会写版本记录；忘记不可恢复')),
+          h('div', { className: 'wcg-actions' },
+            h('button', { type: 'button', className: 'wcp-btn sm danger', disabled: !!busy, onClick: () => setConfirmState({
+              title: '重置此人关系',
+              message: `清空「${rel.displayName || rel.personId}」的全部证据、特质、互动记录与分数，回到初始；保留主人标记、固定与锁定项。不可撤销（版本审计仍可查）。`,
+              confirmLabel: '重置', danger: true,
+              onConfirm: async () => { await api(`${relBase}/reset`, { method: 'POST', body: { keepLocks: true, keepPinned: true, keepOwner: true, reason: '主人在侧栏重置关系' } }); await refreshAfter('已重置'); },
+            }) }, '重置此人关系'),
+            h('button', { type: 'button', className: 'wcp-btn sm danger', disabled: !!busy, onClick: () => setConfirmState({
+              title: '忘记此人',
+              message: `将彻底删除「${rel.displayName || rel.personId}」的关系、全部证据、特质、信号，以及这个人的关系版本历史 —— 不可恢复。`,
+              confirmLabel: '忘记此人', danger: true,
+              onConfirm: async () => { await api(`${relBase}/forget`, { method: 'POST', body: {} }); setSel(null); await refreshAfter('已忘记此人'); },
+            }) }, '忘记此人（彻底删除）')))
+      ) : null;
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        h('div', { className: 'wcp-toolbar' },
+          h('div', { className: 'wcp-summary' },
+            h('span', { className: 'wcp-stat' }, '关系 ', h('b', null, String(listData.stats?.total ?? items.length))),
+            h('span', { className: 'wcp-stat' }, '已归档 ', h('b', null, String(listData.stats?.archived ?? 0))),
+            listData.enabled === false ? h('span', { className: 'wcp-help' }, '关系层已在设置里关闭（不会注入）') : h('span', { className: 'wcp-help' }, '关系块只在有记录且未归档时注入')),
+          h('span', { style: { flex: 1 } }),
+          h('button', { type: 'button', className: 'wcp-btn primary', disabled: !!busy, onClick: () => setNewOpen(true) }, '新建关系'),
+          h('button', { type: 'button', className: 'wcp-btn', disabled: loading, onClick: () => { setTick((t) => t + 1); void loadList(); } }, '刷新')),
+        notice ? h('div', { className: `wcp-notice ${notice.tone === 'ok' ? 'ok' : 'err'}`, role: notice.tone === 'ok' ? 'status' : 'alert' }, notice.text) : null,
+        error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null,
+        items.length === 0
+          ? h('div', { className: 'wcp-state' },
+            h('div', null, '还没有关系记录。'),
+            h('div', { className: 'wcp-help' }, '修复信号口径后，真实私聊会自动建档；也可以点「新建关系」先手动建档。'),
+            h('button', { type: 'button', className: 'wcp-btn primary', onClick: () => setNewOpen(true) }, '新建关系'))
+          : h('div', { className: 'wcg-layout' },
+            h('div', { className: 'wcg-rel-list', role: 'list' }, items.map((it) => {
+              const on = sel && sel.platform === it.platform && sel.personId === it.personId;
+              return h('button', { key: `${it.platform}:${it.personId}`, type: 'button', role: 'listitem', className: `wcg-rel-item${on ? ' on' : ''}`, 'aria-pressed': on, onClick: () => setSel({ platform: it.platform, personId: it.personId }) },
+                h('div', { className: 'name' }, it.displayName || it.personId,
+                  it.isOwner ? h('span', { className: 'wcp-badge brand' }, '主人') : null,
+                  it.pinned ? h('span', { className: 'wcp-badge' }, '固定') : null,
+                  it.archived ? h('span', { className: 'wcp-badge idle' }, '已归档') : null),
+                h('div', { className: 'meta' }, `${it.platform} · ${it.personId}`),
+                h('div', { className: 'meta' }, `${it.closenessTier || '—'} · ${it.warmthTier || '—'} · 互动 ${it.interactionCount || 0} 次`));
+            })),
+            h('div', { style: { minWidth: 0 } },
+              detailLoading && !rel ? h('div', { className: 'wcp-card' }, '正在读取详情…') : null,
+              detailError ? h(PanelState, { error: true, onRetry: () => setTick((t) => t + 1) }, detailError) : null,
+              detail)),
+        newOpen ? h(RelationshipNewModal, {
+          onClose: () => setNewOpen(false),
+          onSaved: (chosen) => { setNewOpen(false); setNotice({ tone: 'ok', text: '已创建关系' }); setSel(chosen); void loadList(chosen); setTick((t) => t + 1); window.dispatchEvent(new Event('whale-core:growth-changed')); },
+        }) : null,
+        profileOpen && rel ? h(RelationshipProfileModal, {
+          rel,
+          onClose: () => setProfileOpen(false),
+          onSaved: () => { setProfileOpen(false); afterModal('资料已保存'); },
+        }) : null,
+        traitEdit && rel ? h(RelationshipTraitEditModal, {
+          platform: rel.platform, personId: rel.personId, trait: traitEdit,
+          onClose: () => setTraitEdit(null),
+          onSaved: () => { setTraitEdit(null); afterModal('关系特质已保存'); },
+        }) : null,
+        confirmState ? h(GcConfirmModal, { state: confirmState, onClose: () => setConfirmState(null) }) : null);
+    }
+
+    function GrowthPage() {
+      const [tab, setTab] = useState('growth');
+      const [growthCount, setGrowthCount] = useState(null);
+      const [relCount, setRelCount] = useState(null);
+      useEffect(() => {
+        let alive = true;
+        const loadCounts = () => {
+          api('/sidebar-summary').then((res) => {
+            if (!alive) return;
+            setGrowthCount((Number(res.growth?.active) || 0) + (Number(res.growth?.candidate) || 0));
+            setRelCount(Number(res.relationships?.total) || 0);
+          }).catch(() => {});
+        };
+        void loadCounts();
+        window.addEventListener('whale-core:growth-changed', loadCounts);
+        return () => { alive = false; window.removeEventListener('whale-core:growth-changed', loadCounts); };
+      }, []);
+      return h('div', { className: 'wcp-page' },
+        h('style', null, PANEL_CSS + GROWTH_CSS),
+        h('div', { className: 'wcp-wrap' },
+          h('div', { className: 'wcp-head' },
+            h('div', null,
+              h('h1', { className: 'wcp-title' }, '小汐成长'),
+              h('div', { className: 'wcp-sub' }, '她慢慢长出来的样子，以及她和每个人的关系。可看、可改；手改的分数会覆盖自动计算，留空并保存即恢复自动。')),
+            h('div', { className: 'wcg-tabs', role: 'tablist', 'aria-label': '成长层与关系层' },
+              h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'growth', className: `wcg-tab${tab === 'growth' ? ' on' : ''}`, onClick: () => setTab('growth') }, '成长层', growthCount !== null ? h('small', null, String(growthCount)) : null),
+              h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'rel', className: `wcg-tab${tab === 'rel' ? ' on' : ''}`, onClick: () => setTab('rel') }, '关系层', relCount !== null ? h('small', null, String(relCount)) : null))),
+          tab === 'growth' ? h(GrowthLayerTab) : h(RelationshipLayerTab)));
+    }
+
     function registerWhalePanels(ctx) {
       const openAcceptedTask = (opinion) => {
         const uiWorkspace = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : ctx.uiWorkspace;
@@ -1892,6 +2811,7 @@ window.__ModuleLoader__.load({
         { id: PANEL_IDS.billing, label: '小汐计费器', order: 45, Icon: BillingIcon, Page: BillingPage, Count: BillingCount },
         { id: PANEL_IDS.reports, label: '小汐报备', order: 46, Icon: ReportsIcon, Page: ReportsPage, Count: ReportsCount },
         { id: PANEL_IDS.stickers, label: '小汐表情包库', order: 47, Icon: StickersIcon, Page: StickersPage, Count: StickersCount },
+        { id: PANEL_IDS.growth, label: '小汐成长', order: 48, Icon: GrowthIcon, Page: GrowthPage, Count: GrowthCount },
       ];
       for (const p of panels) {
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({

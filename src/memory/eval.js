@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newId, clamp, isPlainObject, toJson, normalizeAlias, truncateText } from '../util.js';
 import { eventActorRole } from './core-utils.js';
+import { resolveRelCategory } from '../persona/helpers.js';
 
 export const VALID_OPS = new Set(['add', 'reinforce', 'update', 'supersede', 'retract']);
 export const VALID_KINDS = new Set(['fact', 'episode', 'promise', 'lexicon', 'anchor']);
@@ -169,6 +170,40 @@ function checkSpeaker(speaker, eventsUsed) {
   const matched = eventsUsed.some((ev) => actorIdentifiers(ev).has(want));
   if (!matched) return { ok: false, reason: 'speaker_mismatch' };
   return { ok: true };
+}
+
+// 关系信号校验：category 必须是 service 认识的（见 persona/helpers.js），并且有原文证据。
+function validateRelationshipSignalList(rawList, ctx, options, rejected) {
+  const rawSignals = Array.isArray(rawList) ? rawList.filter(isPlainObject) : [];
+  const out = [];
+  rawSignals.forEach((raw, i) => {
+    const fail = (reason) => rejected.push({ index: i, op: 'signal', kind: 'relationshipSignal', reason });
+    const categoryRaw = String(pick(raw, 'category', 'quality', 'type') ?? '').trim();
+    const resolved = categoryRaw ? resolveRelCategory(categoryRaw) : null;
+    if (!resolved) { fail('signal_invalid_category'); return; }
+    if (resolved.kind === 'trait' && !String(pick(raw, 'value', 'traitValue', 'trait_value') ?? '').trim()) {
+      fail('signal_missing_value'); return;
+    }
+    const evRes = validateEvidence(raw.evidence, ctx);
+    if (!evRes.ok) { fail(evRes.reason); return; }
+    if (!evRes.evidence.length) { fail('evidence_required'); return; }
+    const sceneRes = checkScene(evRes.eventsUsed, ctx);
+    if (!sceneRes.ok) { fail(sceneRes.reason); return; }
+    const evPlatform = String(evRes.eventsUsed[0].platform || '').trim().toLowerCase();
+    const platform = String(pick(raw, 'platform') ?? evPlatform ?? '').trim().toLowerCase() || 'qq';
+    let personId = String(pick(raw, 'personId', 'person_id', 'userId', 'user_id', 'uid') ?? '').trim();
+    if (!personId && options && options.sceneContext && options.sceneContext.partner_id
+      && (!evPlatform || evPlatform === platform)) {
+      personId = String(options.sceneContext.partner_id).trim();
+    }
+    if (!personId) { fail('signal_missing_person_id'); return; }
+    const text = String(pick(raw, 'text', 'quote') ?? '').trim() || evRes.evidence[0].quote;
+    out.push({
+      ...raw, platform, personId, category: resolved.category, kind: resolved.kind, text,
+      sourceId: evRes.evidence[0].eventId, evidence: evRes.evidence,
+    });
+  });
+  return out;
 }
 
 function effectiveStatusFor(cand, reviewBelow) {
@@ -426,7 +461,7 @@ export function evaluateOps({ events = [], output, options = {} } = {}) {
 
   // 成长证据 / 关系信号：只接受对象数组
   const growthEvidence = (Array.isArray(parsed.growthEvidence) ? parsed.growthEvidence : []).filter(isPlainObject);
-  const relationshipSignals = (Array.isArray(parsed.relationshipSignals) ? parsed.relationshipSignals : []).filter(isPlainObject);
+  const relationshipSignals = validateRelationshipSignalList(parsed.relationshipSignals, ctx, options, rejected);
 
   // profileOps：校验 action / slotKey / evidence
   const profileOps = [];

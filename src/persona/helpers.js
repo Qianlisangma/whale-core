@@ -298,6 +298,7 @@ export function growthTraitSnapshot(row) {
     rejection_reason: row.rejection_reason ?? null,
     source: row.source,
     activated_at: row.activated_at ?? null,
+    manual_strength: row.manual_strength ?? null,
   };
 }
 
@@ -313,6 +314,7 @@ export function relTraitSnapshot(row) {
     rejection_reason: row.rejection_reason ?? null,
     source: row.source,
     activated_at: row.activated_at ?? null,
+    manual_strength: row.manual_strength ?? null,
   };
 }
 
@@ -327,5 +329,7 @@ export function relationshipSnapshot(row) {
     locked_address: row.locked_address ?? null,
     locked_boundaries_json: row.locked_boundaries_json,
     locked_preferences_json: row.locked_preferences_json,
+    manual_closeness: row.manual_closeness ?? null,
+    manual_warmth: row.manual_warmth ?? null,
   };
 }

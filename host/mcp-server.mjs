@@ -95,7 +95,7 @@ function reply(result) {
 }
 
 const tokenParam = z.string().describe('会话令牌（唤醒提示顶部【会话令牌】里的那串，原样传入）');
-const server = new McpServer({ name: 'whale', version: '0.2.0' });
+  const server = new McpServer({ name: 'whale', version: '0.3.0' });
 
 function define(name, description, shape, buildArgs) {
   server.tool(name, description, shape, async (params) => {

@@ -262,7 +262,10 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       halfLifeDays: cfg.halfLifeDays,
       respectLocked: lockActive, // 仅“主人明说且仍在锁定”的证据不衰减；自动证据照常衰减
     });
-    const strength = strengthFromHeat(heat, cfg.k);
+    const strengthAuto = strengthFromHeat(heat, cfg.k);
+    const manualStrength = row.manual_strength === null || row.manual_strength === undefined
+      ? null : clamp(Number(row.manual_strength), 0, 1);
+    const strength = manualStrength !== null ? manualStrength : strengthAuto;
     let occurrences = 0;
     const days = new Set();
     let lastEvidenceAt = null;
@@ -275,7 +278,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     }
     const stale = lastEvidenceAt === null || (nowMs - lastEvidenceAt) > g.retireNoEvidenceDays * DAY_MS;
     return {
-      cfg, lockExpired: lockExpiredAt, lockActive, lockJustExpired, heat, positiveHeat, negativeHeat, strength,
+      cfg, lockExpired: lockExpiredAt, lockActive, lockJustExpired, heat, positiveHeat, negativeHeat,
+      strength, strengthAuto, manualStrength,
       occurrences, distinctDays: days.size, autoDistinctDays: days.size,
       lastEvidenceAt, stale,
     };
@@ -290,7 +294,10 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       halfLifeDays: cfg.halfLifeDays,
       respectLocked: locked,
     });
-    const strength = strengthFromHeat(heat, cfg.k);
+    const strengthAuto = strengthFromHeat(heat, cfg.k);
+    const manualStrength = row.manual_strength === null || row.manual_strength === undefined
+      ? null : clamp(Number(row.manual_strength), 0, 1);
+    const strength = manualStrength !== null ? manualStrength : strengthAuto;
     let occurrences = 0;
     const days = new Set();
     let lastEvidenceAt = null;
@@ -302,7 +309,7 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       }
     }
     const stale = lastEvidenceAt === null || (nowMs - lastEvidenceAt) > t.retireNoEvidenceDays * DAY_MS;
-    return { cfg, heat, positiveHeat, negativeHeat, strength, occurrences, distinctDays: days.size, lastEvidenceAt, stale };
+    return { cfg, heat, positiveHeat, negativeHeat, strength, strengthAuto, manualStrength, occurrences, distinctDays: days.size, lastEvidenceAt, stale };
   }
 
   function computeRelMetrics(rel, evidenceRows, signalRows, params, nowMs) {
@@ -361,8 +368,14 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     const closenessHeat = Math.max(0, closenessPositiveHeat - closenessNegativeHeat);
     const rawCloseness = clamp(strengthFromHeat(closenessHeat, rc.k), 0, 1);
     const closenessFloor = isOwner ? rc.ownerFloor : rc.floor;
-    const closeness = clamp(Math.max(rawCloseness, closenessFloor), 0, 1);
-    const warmth = clamp(warmthFromHeat(warmthPositiveHeat, warmthNegativeHeat, rw.k), -1, 1);
+    const closenessAuto = clamp(Math.max(rawCloseness, closenessFloor), 0, 1);
+    const warmthAuto = clamp(warmthFromHeat(warmthPositiveHeat, warmthNegativeHeat, rw.k), -1, 1);
+    const manualCloseness = rel.manual_closeness === null || rel.manual_closeness === undefined
+      ? null : clamp(Number(rel.manual_closeness), 0, 1);
+    const manualWarmth = rel.manual_warmth === null || rel.manual_warmth === undefined
+      ? null : clamp(Number(rel.manual_warmth), -1, 1);
+    const closeness = manualCloseness !== null ? manualCloseness : closenessAuto;
+    const warmth = manualWarmth !== null ? manualWarmth : warmthAuto;
 
     return {
       isOwner,
@@ -373,6 +386,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       closenessHeat,
       rawCloseness,
       closeness,
+      closenessAuto,
+      manualCloseness,
       closenessTier: closenessTierLabel(closeness, rc.tiers),
       conflictPenalty,
       conflictDistinctDays,
@@ -380,6 +395,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       warmthPositiveHeat,
       warmthNegativeHeat,
       warmth,
+      warmthAuto,
+      manualWarmth,
       warmthTier: warmthTierLabel(warmth, rw.tiers),
     };
   }
@@ -405,6 +422,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       positiveHeat: metrics.positiveHeat,
       negativeHeat: metrics.negativeHeat,
       strength: metrics.strength,
+      strengthAuto: metrics.strengthAuto,
+      manualStrength: metrics.manualStrength,
       tierWord: growthStrengthWord(metrics.strength, params.growth.tiers),
       occurrences: metrics.occurrences,
       distinctDays: metrics.distinctDays,
@@ -434,6 +453,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       positiveHeat: metrics.positiveHeat,
       negativeHeat: metrics.negativeHeat,
       strength: metrics.strength,
+      strengthAuto: metrics.strengthAuto,
+      manualStrength: metrics.manualStrength,
       tierWord: growthStrengthWord(metrics.strength, params.relationship.traits.tiers),
       occurrences: metrics.occurrences,
       distinctDays: metrics.distinctDays,
@@ -487,6 +508,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       lastInteractionAt: rel.last_interaction_at,
       interactionCount: rel.interaction_count,
       closeness: metrics.closeness,
+      closenessAuto: metrics.closenessAuto,
+      manualCloseness: metrics.manualCloseness,
       rawCloseness: metrics.rawCloseness,
       closenessTier: metrics.closenessTier,
       closenessHeat: metrics.closenessHeat,
@@ -497,6 +520,8 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       conflictDistinctDays: metrics.conflictDistinctDays,
       conflictApplied: metrics.conflictApplied,
       warmth: metrics.warmth,
+      warmthAuto: metrics.warmthAuto,
+      manualWarmth: metrics.manualWarmth,
       warmthTier: metrics.warmthTier,
       warmthPositiveHeat: metrics.warmthPositiveHeat,
       warmthNegativeHeat: metrics.warmthNegativeHeat,
@@ -1874,6 +1899,32 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     });
   }
 
+  /** 主人手改成长强度：strength 传 0~1 的数；传 null 恢复按证据自动算。 */
+  function setGrowthTraitScore(id, strength, opts = {}) {
+    const params = currentParams();
+    const nowMs = currentNow();
+    let value = null;
+    if (strength !== null && strength !== undefined) {
+      const n = Number(strength);
+      if (!Number.isFinite(n) || n < 0 || n > 1) throw new PersonaError('强度必须在 0 到 1 之间（或传 null 恢复自动）', 'invalid_score');
+      value = Math.round(n * 10000) / 10000;
+    }
+    return transaction(db, () => {
+      const row = getGrowthRow(id);
+      if (!row) throw new PersonaError('成长特质不存在', 'not_found');
+      const before = growthTraitSnapshot(row);
+      db.prepare('UPDATE persona_growth_traits SET manual_strength = ?, updated_at = ? WHERE id = ?').run(value, nowMs, row.id);
+      const after = getGrowthRow(row.id);
+      logRevision({
+        scope: 'growth', targetType: 'growth_trait', targetId: row.id, entityId: row.id,
+        action: 'set_score', actor: 'owner', reason: opts.reason ? String(opts.reason) : (value === null ? '恢复自动强度' : '主人手改成长强度'),
+        before, after: growthTraitSnapshot(after), evidenceIds: [], nowMs, params,
+      });
+      if (params.growth.enabled) growthLifecycleCore(params, nowMs);
+      return growthViewNow(row.id, params, nowMs);
+    });
+  }
+
   function editGrowthTrait(id, patch = {}) {
     if (!isPlainObject(patch)) throw new PersonaError('patch 必须是对象', 'invalid_patch');
     const params = currentParams();
@@ -2086,6 +2137,43 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     });
   }
 
+  /** 主人手改亲近度/温度：字段传数值覆盖，传 null 恢复自动；未传的字段保持原样。 */
+  function setRelationshipScores(platform, personId, patch = {}, opts = {}) {
+    const { plat, pid } = requireTarget(platform, personId);
+    if (!isPlainObject(patch)) throw new PersonaError('patch 必须是对象', 'invalid_patch');
+    const params = currentParams();
+    const nowMs = currentNow();
+    const parse = (v, key, min, max) => {
+      if (v === null || v === undefined) return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < min || n > max) throw new PersonaError(`${key} 必须在 ${min} 到 ${max} 之间（或传 null 恢复自动）`, 'invalid_score');
+      return Math.round(n * 10000) / 10000;
+    };
+    let closenessHas = false;
+    let warmthHas = false;
+    let closeness = null;
+    let warmth = null;
+    if (hasOwn(patch, 'closeness')) { closenessHas = true; closeness = parse(patch.closeness, '亲近度', 0, 1); }
+    if (hasOwn(patch, 'warmth')) { warmthHas = true; warmth = parse(patch.warmth, '温度', -1, 1); }
+    if (!closenessHas && !warmthHas) throw new PersonaError('没有可修改的分数', 'invalid_patch');
+    return transaction(db, () => {
+      const rel = getRelRow(plat, pid);
+      if (!rel) throw new PersonaError('关系不存在', 'not_found');
+      const before = relationshipSnapshot(rel);
+      db.prepare(`UPDATE persona_relationships SET manual_closeness = CASE WHEN ? = 1 THEN ? ELSE manual_closeness END,
+        manual_warmth = CASE WHEN ? = 1 THEN ? ELSE manual_warmth END, updated_at = ? WHERE id = ?`)
+        .run(closenessHas ? 1 : 0, closeness, warmthHas ? 1 : 0, warmth, nowMs, rel.id);
+      const after = getRelRowById(rel.id);
+      logRevision({
+        scope: 'relationship', targetType: 'relationship', targetId: rel.id, entityId: rel.id,
+        action: 'set_score', actor: 'owner', reason: opts.reason ? String(opts.reason) : '主人手改关系分数',
+        before, after: relationshipSnapshot(after), evidenceIds: [], nowMs, params,
+      });
+      if (params.relationship.enabled) relationshipLifecycleCore(params, nowMs, rel.id);
+      return relViewNow(plat, pid, params, nowMs);
+    });
+  }
+
   /** 添加一条锁定项：kind = address | boundary | preference（也接受中文别名）。 */
   function lockRelationshipItem(platform, personId, item = {}) {
     const { plat, pid } = requireTarget(platform, personId);
@@ -2220,7 +2308,7 @@ export function createPersonaService({ db, config, logger, now } = {}) {
       const address = keepLocks ? rel.locked_address : null;
       const boundaries = keepLocks ? rel.locked_boundaries_json : '[]';
       const preferences = keepLocks ? rel.locked_preferences_json : '[]';
-      db.prepare(`UPDATE persona_relationships SET closeness = 0, warmth = 0, interaction_count = 0, first_met_at = ?, last_interaction_at = ?,
+      db.prepare(`UPDATE persona_relationships SET closeness = 0, warmth = 0, manual_closeness = NULL, manual_warmth = NULL, interaction_count = 0, first_met_at = ?, last_interaction_at = ?,
         archived = 0, archived_at = NULL, archive_summary = '', is_owner = ?, pinned = ?, locked_address = ?, locked_boundaries_json = ?,
         locked_preferences_json = ?, updated_at = ?, last_evaluated_at = NULL WHERE id = ?`).run(
         nowMs, nowMs, keepOwner ? rel.is_owner : 0, keepPinned ? rel.pinned : 0,
@@ -2389,6 +2477,35 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     });
   }
 
+  /** 主人手改关系特质强度：strength 传 0~1 的数；传 null 恢复自动。 */
+  function setRelTraitScore(platform, personId, traitRef, strength, opts = {}) {
+    const { plat, pid } = requireTarget(platform, personId);
+    const params = currentParams();
+    const nowMs = currentNow();
+    let value = null;
+    if (strength !== null && strength !== undefined) {
+      const n = Number(strength);
+      if (!Number.isFinite(n) || n < 0 || n > 1) throw new PersonaError('强度必须在 0 到 1 之间（或传 null 恢复自动）', 'invalid_score');
+      value = Math.round(n * 10000) / 10000;
+    }
+    return transaction(db, () => {
+      const rel = getRelRow(plat, pid);
+      if (!rel) throw new PersonaError('关系不存在', 'not_found');
+      const row = findRelTrait(rel.id, traitRef);
+      if (!row) throw new PersonaError('关系特质不存在', 'not_found');
+      const before = relTraitSnapshot(row);
+      db.prepare('UPDATE persona_rel_traits SET manual_strength = ?, updated_at = ? WHERE id = ?').run(value, nowMs, row.id);
+      const after = db.prepare('SELECT * FROM persona_rel_traits WHERE id = ?').get(row.id);
+      logRevision({
+        scope: 'relationship', targetType: 'rel_trait', targetId: row.id, entityId: rel.id,
+        action: 'set_score', actor: 'owner', reason: opts?.reason ? String(opts.reason) : (value === null ? '恢复自动强度' : '主人手改关系特质强度'),
+        before, after: relTraitSnapshot(after), evidenceIds: [], nowMs, params,
+      });
+      if (params.relationship.enabled) relationshipLifecycleCore(params, nowMs, rel.id);
+      return relTraitViewNow(row.id, params, nowMs);
+    });
+  }
+
   function rejectRelationshipTrait(platform, personId, traitRef, reason = '') {
     const { plat, pid } = requireTarget(platform, personId);
     const params = currentParams();
@@ -2503,10 +2620,11 @@ export function createPersonaService({ db, config, logger, now } = {}) {
         const category = params.growth.categories[snap.category] ? snap.category : row.category;
         const traitKey = snap.trait_key || `${category}:${growthKeyOf(row)}`;
         db.prepare(`UPDATE persona_growth_traits SET trait_key = ?, category = ?, label = ?, description = ?, status = ?, locked = ?,
-          lock_expires_at = ?, owner_approved = ?, rejection_reason = ?, source = ?, activated_at = ?, updated_at = ? WHERE id = ?`).run(
+          lock_expires_at = ?, owner_approved = ?, rejection_reason = ?, source = ?, activated_at = ?, manual_strength = ?, updated_at = ? WHERE id = ?`).run(
           traitKey, category, snap.label ?? row.label, snap.description ?? row.description, snap.status ?? row.status,
           snap.locked ?? row.locked, snap.lock_expires_at ?? null, snap.owner_approved ?? row.owner_approved,
-          snap.rejection_reason ?? null, snap.source ?? row.source, snap.activated_at ?? null, nowMs, row.id,
+          snap.rejection_reason ?? null, snap.source ?? row.source, snap.activated_at ?? null,
+          snap.manual_strength ?? null, nowMs, row.id,
         );
         const after = getGrowthRow(row.id);
         logRevision({
@@ -2520,10 +2638,11 @@ export function createPersonaService({ db, config, logger, now } = {}) {
         const row = db.prepare('SELECT * FROM persona_rel_traits WHERE id = ?').get(rev.target_id);
         if (!row) return { ok: false, reason: 'target_missing' };
         db.prepare(`UPDATE persona_rel_traits SET trait_key = ?, kind = ?, value = ?, label = ?, status = ?, locked = ?, owner_approved = ?,
-          rejection_reason = ?, source = ?, activated_at = ?, updated_at = ? WHERE id = ?`).run(
+          rejection_reason = ?, source = ?, activated_at = ?, manual_strength = ?, updated_at = ? WHERE id = ?`).run(
           snap.trait_key ?? row.trait_key, snap.kind ?? row.kind, snap.value ?? row.value, snap.label ?? row.label,
           snap.status ?? row.status, snap.locked ?? row.locked, snap.owner_approved ?? row.owner_approved,
-          snap.rejection_reason ?? null, snap.source ?? row.source, snap.activated_at ?? null, nowMs, row.id,
+          snap.rejection_reason ?? null, snap.source ?? row.source, snap.activated_at ?? null,
+          snap.manual_strength ?? null, nowMs, row.id,
         );
         const after = db.prepare('SELECT * FROM persona_rel_traits WHERE id = ?').get(row.id);
         logRevision({
@@ -2537,11 +2656,13 @@ export function createPersonaService({ db, config, logger, now } = {}) {
         const row = getRelRowById(rev.target_id);
         if (!row) return { ok: false, reason: 'target_missing' };
         db.prepare(`UPDATE persona_relationships SET display_name = ?, is_owner = ?, pinned = ?, archived = ?, archived_at = ?, archive_summary = ?,
-          locked_address = ?, locked_boundaries_json = ?, locked_preferences_json = ?, updated_at = ? WHERE id = ?`).run(
+          locked_address = ?, locked_boundaries_json = ?, locked_preferences_json = ?,
+          manual_closeness = ?, manual_warmth = ?, updated_at = ? WHERE id = ?`).run(
           snap.display_name ?? row.display_name, snap.is_owner ?? row.is_owner, snap.pinned ?? row.pinned,
           snap.archived ?? row.archived, snap.archived_at ?? null, snap.archive_summary ?? row.archive_summary,
           snap.locked_address ?? null, snap.locked_boundaries_json ?? row.locked_boundaries_json,
-          snap.locked_preferences_json ?? row.locked_preferences_json, nowMs, row.id,
+          snap.locked_preferences_json ?? row.locked_preferences_json,
+          snap.manual_closeness ?? null, snap.manual_warmth ?? null, nowMs, row.id,
         );
         const after = getRelRowById(row.id);
         logRevision({
@@ -2591,6 +2712,7 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     rejectGrowthTrait,
     setGrowthTraitLocked,
     editGrowthTrait,
+    setGrowthTraitScore,
     deleteGrowthTrait,
     clearGrowth,
     // 关系层
@@ -2604,6 +2726,7 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     ensureRelationship,
     markOwner,
     setRelationshipLocks,
+    setRelationshipScores,
     lockRelationshipItem,
     unlockRelationshipItem,
     pinRelationship,
@@ -2613,6 +2736,7 @@ export function createPersonaService({ db, config, logger, now } = {}) {
     forgetRelationship,
     clearRelationships,
     updateRelationshipTrait,
+    setRelTraitScore,
     approveRelationshipTrait,
     rejectRelationshipTrait,
     deleteRelationshipTrait,

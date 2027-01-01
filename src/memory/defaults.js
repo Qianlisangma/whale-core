@@ -42,7 +42,7 @@ export const MEMORY_DEFAULTS = Object.freeze({
     }),
     dedupeSimilarity: 0.90,
     retryBackoffMs: Object.freeze([10000, 30000, 120000]),
-    promptVersion: 'memory-extract-v5',
+    promptVersion: 'memory-extract-v6',
   }),
 
   // ── 夜间审计（抽样复核）──────────────────────────────────────────────

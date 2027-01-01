@@ -28,6 +28,7 @@ import { installRetrievalEnhancements } from './memory/retrieval-enhance.js';
 import { installMaintenance } from './memory/maintenance.js';
 import { backupMemoryDatabase } from './memory/backup.js';
 import { createPersonaService, createPersonaDocStore, readPersonaDocContent, resolvePersonaVariables } from './persona/index.js';
+import { handlePersonaAdmin } from './persona/admin-api.js';
 import { createDiaryService } from './diary/service.js';
 import { createDiaryMaterials } from './integrations/diary-materials.js';
 import { createOpinionService, createOpinionReflector } from './opinions/index.js';
@@ -1398,6 +1399,8 @@ export function createCoreRuntime({
         const kind = personaDocBackupMatch[1];
         return sendJson(res, 200, personaDocs.readBackup(kind, url.searchParams.get('name') || ''));
       }
+      // ── 成长层 / 关系层 · 侧栏面板接口 ──────────────────────────────────
+      if (await handlePersonaAdmin({ req, res, url, suffix, persona, readJsonBody, sendJson })) return;
       if (suffix === '/overview') {
         if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
         const overview = { ok: true, ...status() };
@@ -1416,6 +1419,25 @@ export function createCoreRuntime({
           log.warn(`侧边栏日记计数失败：${e?.message || e}`);
         }
         diaries = diaries.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        let growthActive = 0;
+        let growthCandidate = 0;
+        let relTotal = 0;
+        let relArchived = 0;
+        try {
+          if (persona?.listGrowth) {
+            for (const t of persona.listGrowth({})) {
+              if (t.status === 'active') growthActive += 1;
+              else if (t.status === 'candidate') growthCandidate += 1;
+            }
+          }
+        } catch (e) { log.warn(`侧边栏成长计数失败：${e?.message || e}`); }
+        try {
+          if (persona?.listRelationships) {
+            const rels = persona.listRelationships({ includeArchived: true });
+            relTotal = rels.length;
+            relArchived = rels.filter((r) => r.archived === true).length;
+          }
+        } catch (e) { log.warn(`侧边栏关系计数失败：${e?.message || e}`); }
         return sendJson(res, 200, {
           ok: true,
           memory: { total: mem.total, daily: mem.daily, permanent: mem.permanent },
@@ -1423,6 +1445,8 @@ export function createCoreRuntime({
           diary: { total: diaries.length, latestDate: diaries[0]?.date ?? null },
           reports: reports.stats(),
           stickers: stickerPanelStats(),
+          growth: { active: growthActive, candidate: growthCandidate },
+          relationships: { total: relTotal, archived: relArchived },
         });
       }
       // ── 小汐报备 · 侧栏查看 / 已读 / 引擎内部写入 ─────────────────────

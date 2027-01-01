@@ -1,6 +1,6 @@
 // 鲸小汐核心 · 人设成长与关系层：SQLite 表结构。
 // 所有表统一 persona_ 前缀，可安全建在共享的 memory.sqlite 中；ensurePersonaSchema 幂等。
-export const PERSONA_SCHEMA_VERSION = 1;
+export const PERSONA_SCHEMA_VERSION = 2;
 
 export const PERSONA_TABLES = Object.freeze([
   'persona_meta',
@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS persona_growth_traits (
   strength REAL NOT NULL DEFAULT 0,
   occurrences INTEGER NOT NULL DEFAULT 0,
   distinct_days INTEGER NOT NULL DEFAULT 0,
-  last_evaluated_at INTEGER
+  last_evaluated_at INTEGER,
+  manual_strength REAL                   -- 主人手改的强度覆盖值（NULL=按证据自动算）
 );
 
 -- 成长证据流水（每 trait 最多保留最近 50 条；锁定证据优先保留）
@@ -83,6 +84,8 @@ CREATE TABLE IF NOT EXISTS persona_relationships (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   last_evaluated_at INTEGER,
+  manual_closeness REAL,                 -- 主人手改的亲近度覆盖值（NULL=自动）
+  manual_warmth REAL,                    -- 主人手改的温度覆盖值（NULL=自动）
   UNIQUE(platform, person_id)
 );
 
@@ -149,6 +152,7 @@ CREATE TABLE IF NOT EXISTS persona_rel_traits (
   occurrences INTEGER NOT NULL DEFAULT 0,
   distinct_days INTEGER NOT NULL DEFAULT 0,
   last_evaluated_at INTEGER,
+  manual_strength REAL,                  -- 主人手改的强度覆盖值（NULL=按证据自动算）
   UNIQUE(rel_id, trait_key)
 );
 
@@ -196,6 +200,19 @@ CREATE INDEX IF NOT EXISTS idx_persona_revisions_scope_day ON persona_revisions(
 CREATE INDEX IF NOT EXISTS idx_persona_revisions_target ON persona_revisions(scope, target_type, target_id, created_at);
 `;
 
+// 旧库增量列（幂等）：CREATE TABLE IF NOT EXISTS 不会给已有表加列，这里补。
+const PERSONA_COLUMN_MIGRATIONS = Object.freeze([
+  ['persona_growth_traits', 'manual_strength', 'REAL'],
+  ['persona_relationships', 'manual_closeness', 'REAL'],
+  ['persona_relationships', 'manual_warmth', 'REAL'],
+  ['persona_rel_traits', 'manual_strength', 'REAL'],
+]);
+
+function ensureColumn(db, table, column, decl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+}
+
 /**
  * 建表（幂等）。只创建 / 索引 persona_ 前缀的表，不改动共享库中其它模块的表。
  * @param {import('node:sqlite').DatabaseSync} db
@@ -205,6 +222,7 @@ export function ensurePersonaSchema(db) {
     throw new TypeError('ensurePersonaSchema 需要一个 node:sqlite DatabaseSync 实例');
   }
   db.exec(SCHEMA_SQL);
+  for (const [table, column, decl] of PERSONA_COLUMN_MIGRATIONS) ensureColumn(db, table, column, decl);
   db.prepare('INSERT INTO persona_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .run('schema_version', String(PERSONA_SCHEMA_VERSION));
   return { version: PERSONA_SCHEMA_VERSION, tables: [...PERSONA_TABLES] };

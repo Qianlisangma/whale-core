@@ -4,7 +4,7 @@ import { truncateText } from '../util.js';
 import { eventActorRole } from './core-utils.js';
 
 export const PROMPT_VERSIONS = Object.freeze({
-  extract: 'memory-extract-v5',   // Pass 1 候选抽取（v5：约定从严，区分真约定/待办/建议/玩笑）
+  extract: 'memory-extract-v6',   // Pass 1 候选抽取（v6：growthEvidence 用中文键且只收稳定特质；relationshipSignals 改为 category 口径 + 证据）
   verify: 'memory-verify-v5',     // Pass 2 独立复核（v5：核查是否真约定，可把误判 promise 降级为 fact/episode）
   audit: 'memory-audit-v1',       // 夜间审计
   rules: 'memory-rules-v1',       // 规则兜底（失败降级）
@@ -33,8 +33,10 @@ const EXTRACT_SYSTEM = [
   '9. 【promise 从严】只有「一方明确承诺未来要做某件具体的事，对方明确接受或双方明确说定」才算 promise；必须有可执行的行动。details.status 只能是 open|done|dropped（新约定默认 open）；没有明确期限不要编造 dueAt。以下一律不得归为 promise：技术待办或自己的计划（如“回头再修”）、持续建议或偏好（如“没事多看看…”）、相处规则或命令（如“你就…吧”）、撒娇打趣/角色扮演/拉勾（如“一百年不许变”）、单纯态度表态（如“以后我高冷一点”）；这些按实质归 episode（一次性的事、打算、玩笑）或 fact（长期稳定的偏好、规则）。原文没有明确答应/说好/约好/承诺/“下次我做…”等承诺表达时不得归 promise；拿不准就降为 episode。',
   '10. visibility 只是建议，默认按来源场景决定；敏感信息标 sensitive=true 或 sensitiveLevel。',
   '',
-  '【growthEvidence 每项】{"category":"兴趣|口癖|自我认知|…","key":"简短键","sign":1,"b":1,"text":"证据原文摘录","evidence":[{"eventId":"...","quote":"..."}]}',
-  '【relationshipSignals 每项】{"platform":"qq","personId":"对方账号","warmth":0,"closeness":0,"text":"原文摘录","evidence":[{"eventId":"...","quote":"..."}]}',
+  '【growthEvidence 每项】{"category":"兴趣|口癖|自我认知|…","key":"中文短标签（≤12字）","label":"可选展示名","description":"可选一句说明","sign":1,"b":1,"text":"证据原文摘录","evidence":[{"eventId":"...","quote":"..."}]}',
+  '【growthEvidence 规则】key 用中文短标签（≤12字），不要用英文 snake_case；只收可泛化的稳定特质（兴趣/常聊话题、口癖/语气、自我认知/目标），一次性的梗、具体事件、单个玩笑不收；已有同义特质用同一个 key，不造近义新条；与人设核心边界冲突的（如自称姐姐、自称恋人、本小姐）不收。',
+  '【relationshipSignals 每项】{"platform":"qq","personId":"对方账号","category":"quality_time|self_disclosure|positive_affect|playful|conflict|displeasure|apology|owner_friend|interaction|topic|style|sensitivity","value":"仅 topic/style/sensitivity 填的短词","b":1,"sign":1,"text":"原文摘录","evidence":[{"eventId":"...","quote":"..."}]}',
+  '【relationshipSignals 规则】只在出现对应证据时发，每条必须带原文摘录与 eventId；conflict/displeasure 要克制，不能把玩笑当冲突；一条消息可发多个 category；私聊里 personId 填对方账号（见 scene_context.partner_id）。',
   '【profileOps 每项】{"action":"set|add|remove|confirm|dispute","slot_key":"identity.birthday|likes|…","value":"值","attribution":"owner_self|third_party|inferred","confidence":0.0,"evidence":[{"eventId":"...","quote":"..."}]}',
   '',
   '只输出 JSON。没有可提取的内容时输出 {"memoryOps":[],"growthEvidence":[],"relationshipSignals":[],"profileOps":[]}。',
