@@ -2,12 +2,12 @@
   "format": 2,
   "name": "whale-core",
   "version": "0.1.0",
-  "builtAt": "2026-12-31T12:01:06.954Z",
-  "fileCount": 286,
+  "builtAt": "2027-01-01T03:39:13.691Z",
+  "fileCount": 287,
   "components": {
     "core": {
       "description": "核心插件运行时：入口、设置页、src、host、bin、presets、locale、嵌入模型与语音面板图片、许可与基础文档",
-      "fileCount": 241
+      "fileCount": 242
     },
     "voice-runtime": {
       "description": "自研语音运行时：voxd 服务、worker/辅助脚本、templates、配置模板、引擎与语音包清单、说明（不含缓存、模型、音色、第三方环境）",
@@ -28,7 +28,7 @@
   "checksums": {
     ".gitignore": "ee345308562544b7138f2c2024d7352d9e90d3f684b7448a568acfca381e861d",
     "LICENSE": "90ce3ab2e153253ce835954c9db453a819281bb2cfe1b724dd2abd7239f67d34",
-    "README.md": "8fb85db04516a389b467e110be078de55b174626f87e637b5396909f049b48c5",
+    "README.md": "0e8ea524183b68122893f160ec9cc1638e3d22f2b189e3916d4edc0ae38c5f49",
     "THIRD_PARTY_NOTICES.md": "abc12eee6c65742d9ba75f2b705a850e3b9607ed486bb025544692380b12a9f1",
     "assets/embedding/models/bge-small-zh-v1.5/1_Pooling/config.json": "aaa8861589f80c961a03cc86c7eeaef7605c1676b9ab55329d33a304738769c6",
     "assets/embedding/models/bge-small-zh-v1.5/config.json": "3853a7979202c348751b753e36f579c41d8da7d36af617d3d907e1fc9b441f2a",
@@ -57,7 +57,7 @@
     "locale/en.json": "92ed3cceca68b9e3ae9281fc679aaf162476fbab6a4d81df35fa5703b0eb966c",
     "locale/zh.json": "78164c86ca294964270652cb3e128ba88cce1f866d6b31cb673721549fb257cb",
     "package-lock.json": "01dfb4738147eb53cae327fa5fa7d104b0f85a390179a0c384a55b5e0b3daffc",
-    "package.json": "67af6576794056d257094c28dedf24a7dd8eb6c089f9755aeb987b412e0fc464",
+    "package.json": "6c109066c930ee2e550e56a3034d3b5d1c94047db01116b09ed5458793d5b257",
     "presets/bili.patch.yml": "6b5347081c321bfd465f1664ceb11ea5ba1f2fa262f354eabe3c829003164af8",
     "presets/mcp.patch.yml": "2735dea2a5225244d3c6f98760e0b3eb7b33a83296085efe9fd9d09224c5cd6e",
     "presets/opinion.patch.yml": "66c67580d0dc068db2150bb54f20387bbe4125ddd5078b664bb5ad126df40ee8",
@@ -311,6 +311,7 @@
     "voice-runtime/voxd/schema.py": "cf1404ece054963ceed11f54e60d0f611ec95a3cf90953cefbc975e3d4875422",
     "voice-runtime/voxd/static/index.html": "6e0d2653b5bde02ec1b6df9805b0ae2c4be33292b7d9f0be0d56a48c4111a36f",
     "voice-runtime/voxd/text.py": "c4b79d463f0f2845b6245046cd7c50218870b92fccfe1ceb96ce0fc33f93d870",
-    "voice-runtime/voxd/voices.py": "328136d0b37d50c491c436b4e9a44171b61f76eba20c03108ef24fab01b44461"
+    "voice-runtime/voxd/voices.py": "328136d0b37d50c491c436b4e9a44171b61f76eba20c03108ef24fab01b44461",
+    "项目说明.md": "d5106a9a8bbea93ebbaac00d8d9753e100ff466d444c18fc3d681ec882b3eade"
   }
 }

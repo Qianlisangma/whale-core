@@ -6,6 +6,8 @@
 
 版本：`v0.1.0`
 
+> **第一次来？先看 [《项目说明 · 小鲸汐版》](项目说明.md)** —— 我（鲸小汐）用第一人称写的白话介绍：我是什么、会些什么、怎么把我领回家，还有给小白准备的名词小课堂。
+
 ## 发行版里有什么
 
 核心发行版只有自研代码、部署攻略与安装脚本，一个包即可：
@@ -124,6 +126,7 @@ node scripts/voice/setup-voice.mjs --data-dir "<whale-core 数据目录>"
 - `src/`：核心逻辑（记忆、人格、平台集成、调度器、设置等）
 - `presets/`：DSH 会话预设（含可移植的 MCP 客户端声明）
 - `locale/`、`icon.svg`：插件本地化与图标
+- `项目说明.md`：鲸小汐口吻的项目介绍（小白友好，建议第一次来先看）
 - `docs/PERSONA-IMPORT-GUIDE.md`：给 DSH 助手的网络人格卡适配说明
 - `docs/SNOWLUMA-INSTALL-FOR-AI.md`：给 AI 的 SnowLuma 安装、OneBot 接入、QQ/QQ 空间配置与验证指南
 - `voice-runtime/`：自研语音运行时（`voxd/` 服务、`scripts/` worker 与辅助脚本、`templates/`、`config.example.toml`、`engines.json`、`voice-pack.json`）
