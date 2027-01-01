@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APP_ID, APP_TITLE, API_PREFIX, VERSION } from './constants.js';
 import { loadConfig, normalizeConfig } from './config.js';
 import { ensureDataDirs, resolveDataDir, resolvePaths } from './paths.js';
@@ -1260,6 +1261,70 @@ export function createCoreRuntime({
     log.info('运行时停止');
   }
 
+  // ── 小汐表情包库（侧栏管理）辅助：本地文件路径 / 情绪词表 / 面板投影 ──
+  const STICKER_FILES_DIR = path.join(paths.root, 'state', 'stickers', 'files');
+  function stickerLocalPathOf(entry) {
+    const raw = String(entry?.file || '').trim();
+    if (!raw || !/^file:\/\//i.test(raw)) return '';
+    let p;
+    try { p = fileURLToPath(raw); } catch { return ''; }
+    const abs = path.resolve(p);
+    const rel = path.relative(STICKER_FILES_DIR, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return '';
+    try { if (!fs.statSync(abs).isFile()) return ''; } catch { return ''; }
+    return abs;
+  }
+  function stickerMimeByExt(file) {
+    const ext = path.extname(String(file || '')).toLowerCase();
+    if (ext === '.png') return 'image/png';
+    if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+    if (ext === '.gif') return 'image/gif';
+    if (ext === '.webp') return 'image/webp';
+    return '';
+  }
+  function stickerSplitList(v) {
+    if (Array.isArray(v)) return v.map((x) => String(x ?? '').trim()).filter(Boolean);
+    return String(v ?? '').split(/[,，、;；\n]+/).map((x) => x.trim()).filter(Boolean);
+  }
+  function stickerEmotionsTable() {
+    try { return Array.isArray(stickers?.config?.emotions) ? stickers.config.emotions : []; } catch { return []; }
+  }
+  function stickerEmotionKey(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    const table = stickerEmotionsTable();
+    const hit = table.find((x) => x && (x.key === s.toLowerCase() || x.label === s || (x.label && s.includes(x.label))));
+    return hit ? hit.key : '';
+  }
+  function stickerEmotionLabel(key) {
+    const hit = stickerEmotionsTable().find((x) => x && x.key === key);
+    return hit ? String(hit.label || key) : String(key || '');
+  }
+  function stickerPanelStats() {
+    try {
+      const all = stickers ? stickers.list({}) : [];
+      const qqCount = all.filter((e) => e.source === 'qq').length;
+      return { total: all.length, local: all.length - qqCount, qq: qqCount, disabled: all.filter((e) => e.enabled === false).length };
+    } catch { return { total: 0, local: 0, qq: 0, disabled: 0 }; }
+  }
+  function stickerAdminView(entry) {
+    if (!entry) return null;
+    const localPath = stickerLocalPathOf(entry);
+    const remote = /^https?:\/\//i.test(String(entry.url || '')) ? String(entry.url) : '';
+    return {
+      id: entry.id, no: entry.no ?? null, ref: entry.no ? `#${String(entry.no).padStart(2, '0')}` : String(entry.id || ''),
+      source: entry.source === 'qq' ? 'qq' : 'manual', local: !!localPath,
+      emotion: entry.emotion || '', emotionLabel: stickerEmotionLabel(entry.emotion),
+      emotionAlt: Array.isArray(entry.emotionAlt) ? entry.emotionAlt : [],
+      desc: entry.desc || '', content: entry.content || '', localNote: entry.localNote || '', usage: entry.usage || '',
+      keywords: Array.isArray(entry.keywords) ? entry.keywords : [], tags: Array.isArray(entry.tags) ? entry.tags : [],
+      useCount: Number(entry.useCount) || 0, enabled: entry.enabled !== false, md5: entry.md5 || '',
+      createdAt: entry.createdAt || '', updatedAt: entry.updatedAt || '',
+      imageUrl: `${API_PREFIX}/stickers/image?id=${encodeURIComponent(entry.id)}`,
+      hasImage: !!(localPath || remote), remoteUrl: remote,
+    };
+  }
+
   async function handleRequest(req, res) {
     if (!isLoopbackAddress(req.socket?.remoteAddress)) {
       return sendJson(res, 403, { ok: false, error: 'forbidden', message: '只接受本机回环访问' });
@@ -1357,6 +1422,7 @@ export function createCoreRuntime({
           opinions: { total: Number(op?.total) || 0, open: Number(op?.open) || 0 },
           diary: { total: diaries.length, latestDate: diaries[0]?.date ?? null },
           reports: reports.stats(),
+          stickers: stickerPanelStats(),
         });
       }
       // ── 小汐报备 · 侧栏查看 / 已读 / 引擎内部写入 ─────────────────────
@@ -1390,6 +1456,159 @@ export function createCoreRuntime({
           if (String(e?.code || '') === 'empty_report') return sendJson(res, 400, { ok: false, error: 'empty_message' });
           throw e;
         }
+      }
+      // ── 小汐表情包库 · 侧栏查看 / 编辑 / 增添 / 删除 / 同步 QQ 收藏 ─────
+      if (suffix === '/stickers' && req.method === 'GET') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable', message: '表情包服务未初始化' });
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit')) || 60));
+        const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+        const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+        const emotion = String(url.searchParams.get('emotion') || '').trim();
+        const source = String(url.searchParams.get('source') || '').trim();
+        let arr = stickers.list({});
+        if (source === 'local') arr = arr.filter((e) => e.source !== 'qq');
+        else if (source === 'qq') arr = arr.filter((e) => e.source === 'qq');
+        if (emotion) arr = arr.filter((e) => e.emotion === emotion);
+        if (q) {
+          arr = arr.filter((e) => {
+            const hay = [e.id, e.desc, e.content, e.localNote, e.usage, String(e.no), e.emotion, ...(e.keywords || []), ...(e.tags || []), ...(e.emotionAlt || [])].join(' ').toLowerCase();
+            return hay.includes(q);
+          });
+        }
+        arr = arr.slice().sort((a, b) => (Number(a.no) || 0) - (Number(b.no) || 0) || String(a.id).localeCompare(String(b.id)));
+        const total = arr.length;
+        const items = arr.slice(offset, offset + limit).map(stickerAdminView);
+        return sendJson(res, 200, { ok: true, total, offset, limit, items, stats: stickerPanelStats(), emotions: stickerEmotionsTable().map((x) => ({ key: x.key, label: x.label })) });
+      }
+      if (suffix === '/stickers/image' && req.method === 'GET') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable' });
+        const id = String(url.searchParams.get('id') || url.searchParams.get('ref') || '').trim();
+        const entry = id ? stickers.get(id) : null;
+        if (!entry) return sendJson(res, 404, { ok: false, error: 'sticker_not_found' });
+        const lp = stickerLocalPathOf(entry);
+        if (lp) {
+          try {
+            const buf = fs.readFileSync(lp);
+            const mime = stickerMimeByExt(lp) || 'application/octet-stream';
+            return sendBinary(res, 200, buf, mime, { 'Cache-Control': 'private, max-age=3600' });
+          } catch { return sendJson(res, 404, { ok: false, error: 'sticker_image_missing' }); }
+        }
+        const remote = /^https?:\/\//i.test(String(entry.url || '')) ? String(entry.url) : '';
+        if (remote) { res.writeHead(302, { Location: remote, 'Cache-Control': 'private, max-age=300' }); res.end(); return; }
+        return sendJson(res, 404, { ok: false, error: 'sticker_no_image' });
+      }
+      if (suffix === '/stickers/update' && req.method === 'POST') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable' });
+        const body = await readJsonBody(req);
+        const id = String(body?.id || '').trim();
+        if (!id) return sendJson(res, 400, { ok: false, error: 'invalid_args', message: '缺少 id' });
+        const entry = stickers.get(id);
+        if (!entry) return sendJson(res, 404, { ok: false, error: 'sticker_not_found', message: '找不到这张表情' });
+        const rp = body?.patch && typeof body.patch === 'object' ? body.patch : {};
+        const patch = {};
+        if ('desc' in rp) patch.desc = String(rp.desc ?? '').trim();
+        if ('localNote' in rp) patch.localNote = String(rp.localNote ?? '').trim();
+        else if ('note' in rp) patch.localNote = String(rp.note ?? '').trim();
+        if ('content' in rp) patch.content = String(rp.content ?? '').trim();
+        if ('usage' in rp) patch.usage = String(rp.usage ?? '').trim();
+        if ('keywords' in rp) patch.keywords = stickerSplitList(rp.keywords).slice(0, 8);
+        if ('tags' in rp) patch.tags = stickerSplitList(rp.tags).slice(0, 20);
+        if ('enabled' in rp) patch.enabled = rp.enabled !== false;
+        if ('emotion' in rp) {
+          const raw = String(rp.emotion ?? '').trim();
+          const key = stickerEmotionKey(raw);
+          if (raw && !key) return sendJson(res, 400, { ok: false, error: 'invalid_emotion', message: `无效的情绪：${raw}` });
+          patch.emotion = key || 'neutral';
+        }
+        if ('emotionAlt' in rp) {
+          const keys = [];
+          for (const item of stickerSplitList(rp.emotionAlt)) {
+            const key = stickerEmotionKey(item);
+            if (!key) return sendJson(res, 400, { ok: false, error: 'invalid_emotion', message: `无效的副情绪：${item}` });
+            if (!keys.includes(key)) keys.push(key);
+          }
+          patch.emotionAlt = keys.slice(0, 2);
+        }
+        if (!Object.keys(patch).length) return sendJson(res, 400, { ok: false, error: 'invalid_args', message: '没有可保存的字段' });
+        try {
+          const updated = stickers.update(entry.id, patch);
+          if (!updated) return sendJson(res, 404, { ok: false, error: 'sticker_not_found', message: '找不到这张表情' });
+          return sendJson(res, 200, { ok: true, sticker: stickerAdminView(updated), message: '已保存' });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: e?.code || 'sticker_update_failed', message: String(e?.message || e) });
+        }
+      }
+      if (suffix === '/stickers/delete' && req.method === 'POST') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable' });
+        const body = await readJsonBody(req);
+        const id = String(body?.id || '').trim();
+        if (!id) return sendJson(res, 400, { ok: false, error: 'invalid_args', message: '缺少 id' });
+        const entry = stickers.get(id);
+        if (!entry) return sendJson(res, 404, { ok: false, error: 'sticker_not_found', message: '找不到这张表情' });
+        let qqDeleted = false;
+        if (entry.source === 'qq') {
+          if (!qq || typeof qq.adminDeleteSticker !== 'function') return sendJson(res, 503, { ok: false, error: 'qq_unavailable', message: 'QQ 模块未就绪，无法从 QQ 收藏删除' });
+          const out = await qq.adminDeleteSticker(entry);
+          if (!out?.ok) return sendJson(res, 502, { ok: false, error: out?.error || 'qq_delete_failed', message: `QQ 收藏删除失败：${out?.error || 'unknown'}` });
+          qqDeleted = out.qqDeleted === true;
+        }
+        const lp = stickerLocalPathOf(entry);
+        try { stickers.remove(entry.id); } catch (e) { return sendJson(res, 500, { ok: false, error: 'delete_failed', message: String(e?.message || e) }); }
+        if (lp) { try { fs.unlinkSync(lp); } catch {} }
+        return sendJson(res, 200, { ok: true, removed: true, qqDeleted, message: qqDeleted ? '已从 QQ 收藏和本地表情库删除' : '已从本地表情库删除' });
+      }
+      if (suffix === '/stickers/add' && req.method === 'POST') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable' });
+        const body = await readJsonBody(req, 16 * 1024 * 1024);
+        const dataUrl = String(body?.dataUrl ?? '').trim();
+        const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/.exec(dataUrl);
+        if (!m) return sendJson(res, 400, { ok: false, error: 'invalid_image', message: '需要图片 dataUrl（PNG/JPEG/GIF/WebP）' });
+        let buf;
+        try { buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64'); } catch { return sendJson(res, 400, { ok: false, error: 'invalid_image', message: '图片 base64 解码失败' }); }
+        let ext = '';
+        if (buf.length > 11 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ext = '.png';
+        else if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ext = '.jpg';
+        else if (buf.slice(0, 6).toString('ascii') === 'GIF87a' || buf.slice(0, 6).toString('ascii') === 'GIF89a') ext = '.gif';
+        else if (buf.length > 12 && buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP') ext = '.webp';
+        if (!ext) return sendJson(res, 400, { ok: false, error: 'invalid_image', message: '只支持 PNG / JPEG / GIF / WebP 图片' });
+        const maxBytes = Math.max(256 * 1024, Math.min(20 * 1024 * 1024, Number(config?.media?.maxBytes) || 8 * 1024 * 1024));
+        if (buf.length > maxBytes) return sendJson(res, 413, { ok: false, error: 'image_too_large', message: `图片过大（上限 ${Math.floor(maxBytes / 1024)} KB）` });
+        const md5 = createHash('md5').update(buf).digest('hex').toUpperCase();
+        const dup = stickers.list({}).find((e) => e.md5 && String(e.md5).toUpperCase() === md5);
+        if (dup) return sendJson(res, 409, { ok: false, error: 'duplicate_sticker', message: `这张图已在表情库里（${dup.no ? '#' + String(dup.no).padStart(2, '0') : dup.id}）` });
+        const emotionRaw = String(body?.emotion ?? '').trim();
+        const emotion = emotionRaw ? stickerEmotionKey(emotionRaw) : '';
+        if (emotionRaw && !emotion) return sendJson(res, 400, { ok: false, error: 'invalid_emotion', message: `无效的情绪：${emotionRaw}` });
+        const altKeys = [];
+        for (const item of stickerSplitList(body?.emotionAlt)) {
+          const k = stickerEmotionKey(item);
+          if (!k) return sendJson(res, 400, { ok: false, error: 'invalid_emotion', message: `无效的副情绪：${item}` });
+          if (k !== emotion && !altKeys.includes(k)) altKeys.push(k);
+        }
+        try {
+          fs.mkdirSync(STICKER_FILES_DIR, { recursive: true });
+          const tag = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+          const id = `up_${tag}`;
+          const abs = path.join(STICKER_FILES_DIR, `${id}${ext}`);
+          fs.writeFileSync(abs, buf);
+          const added = stickers.add({
+            id, resId: id, source: 'manual', url: '', file: pathToFileURL(abs).href, md5,
+            desc: String(body?.desc ?? '').trim(), content: String(body?.content ?? '').trim(),
+            localNote: String(body?.localNote ?? body?.note ?? '').trim(), usage: String(body?.usage ?? '').trim(),
+            emotion: emotion || undefined, emotionAlt: altKeys.slice(0, 2),
+            keywords: stickerSplitList(body?.keywords).slice(0, 8), tags: stickerSplitList(body?.tags).slice(0, 20),
+          });
+          if (!added) { try { fs.unlinkSync(abs); } catch {} return sendJson(res, 500, { ok: false, error: 'sticker_add_failed', message: '写入表情库失败' }); }
+          return sendJson(res, 200, { ok: true, sticker: stickerAdminView(added), message: `已增添（${added.no ? '#' + String(added.no).padStart(2, '0') : added.id}）` });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, error: e?.code || 'sticker_add_failed', message: String(e?.message || e) });
+        }
+      }
+      if (suffix === '/stickers/sync' && req.method === 'POST') {
+        if (!qq || typeof qq.syncStickersFromQq !== 'function') return sendJson(res, 503, { ok: false, error: 'qq_unavailable', message: 'QQ 模块未就绪' });
+        const out = await qq.syncStickersFromQq({ force: true, count: 500, bypassThrottle: true });
+        if (!out?.ok) return sendJson(res, 502, { ok: false, error: out?.error || 'sync_failed', message: `同步 QQ 收藏失败：${out?.error || 'unknown'}` });
+        return sendJson(res, 200, { ok: true, ...out, message: `QQ 收藏同步完成：新增 ${Number(out.added) || 0}，更新 ${Number(out.updated) || 0}` });
       }
       // ── 小汐语音管家 · 本地语音包状态 / 启停 / 试听 / 素材 ──────────────
       if (suffix.startsWith('/voice/assets/') && req.method === 'GET') {

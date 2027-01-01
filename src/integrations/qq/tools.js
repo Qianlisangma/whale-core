@@ -235,7 +235,7 @@ export const QQ_TOOL_SPECS = Object.freeze([
     name: 'qq_list_stickers',
     fullName: `${QQ_TOOL_PREFIX}qq_list_stickers`,
     enabledKey: 'listStickers',
-    description: '查看可用的 QQ 表情包目录（编号 no/ref、情绪、内容描述、关键词、使用次数）。可用 query 按情绪/内容/备注搜索。',
+    description: '查看可用的表情包目录：本地表情库和从 QQ 收藏同步来的表情在同一个目录里（编号 no/ref、情绪、内容描述、本地注释、关键词、使用次数）。可用 query 按情绪/内容/备注搜索。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -251,7 +251,7 @@ export const QQ_TOOL_SPECS = Object.freeze([
     name: 'qq_send_sticker',
     fullName: `${QQ_TOOL_PREFIX}qq_send_sticker`,
     enabledKey: 'sendSticker',
-    description: '在当前 QQ 会话发送一张表情包。stickerId 直接写编号最省事（"#03"/"3"），也可以是目录里的 id/md5；一条消息只能发一张表情，不能附带文字；想说话请另用 qq_send_message。可选引用回复或在群里 @。',
+    description: '在当前 QQ 会话发送一张表情包。本地文件表情和 QQ 收藏同步来的表情都能发，stickerId 直接写编号最省事（"#03"/"3"），也可以是目录里的 id/md5；一条消息只能发一张表情，不能附带文字；想说话请另用 qq_send_message。可选引用回复或在群里 @。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -348,7 +348,7 @@ export const QQ_TOOL_SPECS = Object.freeze([
     name: 'qq_sync_stickers',
     fullName: `${QQ_TOOL_PREFIX}qq_sync_stickers`,
     enabledKey: 'syncStickers',
-    description: '把机器人 QQ 账号的收藏表情目录同步进 whale-core 本地表情库（合并：保留本地情绪/内容/关键词/使用次数，只更新 QQ 的备注/URL；保守策略不自动删除本地已有条目，避免网关短页误删本地备注）。',
+    description: '把机器人 QQ 账号的收藏表情目录同步进 whale-core 本地表情库（合并：保留本地情绪/内容/关键词/使用次数和本地表情条目，只更新 QQ 的备注/URL；同步来的 QQ 收藏表情同样参与匹配、可发送；保守策略不自动删除本地已有条目，避免网关短页误删本地备注）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -362,7 +362,7 @@ export const QQ_TOOL_SPECS = Object.freeze([
     name: 'qq_get_sticker_image',
     fullName: `${QQ_TOOL_PREFIX}qq_get_sticker_image`,
     enabledKey: 'getStickerImage',
-    description: '查看本地表情库某张表情的真实图片（直接以图像内容返回给模型看），用于给同步来的空备注表情补情绪/内容。stickerId 用编号 "#03"/"3" 或 id/md5/url；动画 GIF 表情会自动抽取多帧按顺序返回（默认最多 6 帧）。',
+    description: '查看本地表情库某张表情的真实图片（直接以图像内容返回给模型看），支持本地文件和 QQ 收藏同步来的表情，用于给同步来的空备注/未注释表情补情绪/内容。stickerId 用编号 "#03"/"3" 或 id/md5/url；动画 GIF 表情会自动抽取多帧按顺序返回（默认最多 6 帧）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -377,7 +377,7 @@ export const QQ_TOOL_SPECS = Object.freeze([
     name: 'qq_collect_sticker',
     fullName: `${QQ_TOOL_PREFIX}qq_collect_sticker`,
     enabledKey: 'collectSticker',
-    description: '把当前会话里对方发来的表情包/图片收藏进机器人 QQ 收藏表情（add_custom_face），可同时写 QQ 备注并给本地条目补情绪/内容/关键词。只能收藏对方（非自己）的消息，只查当前会话最近消息；同图已收藏会直接返回已有条目；有频率限制。',
+    description: '把当前会话里对方发来的表情包/图片收藏进机器人 QQ 收藏表情（add_custom_face），同时可写 QQ 备注和本地注释（情绪/副情绪/内容/关键词/标签/本地备注/用法）；收藏成功后会自动同步进本地表情库并分配编号，之后与本地表情一样参与匹配、可发送。只能收藏对方（非自己）的消息，只查当前会话最近消息；同图已收藏会直接返回已有条目；有频率限制。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -386,8 +386,12 @@ export const QQ_TOOL_SPECS = Object.freeze([
         mediaIndex: { type: 'integer', minimum: 1, maximum: 20, description: '可选：要收藏的附件序号（1 起，按整条消息 attachments 的序号，与 qq_get_message_images 的 mediaIndex 一致）；不传取第一张图片/表情包' },
         remark: { type: 'string', description: '可选：收藏后写入 QQ 官方备注（按配置限制字数，默认 20 字）' },
         emotion: { type: 'string', description: '可选：本地情绪标签（中文或英文 key，必须在表情词表内）' },
+        emotionAlt: { type: 'array', items: { type: 'string' }, description: '可选：本地副情绪（最多 2 个）' },
         content: { type: 'string', description: '可选：本地内容描述（这张图表达什么）' },
         keywords: { type: 'array', items: { type: 'string' }, description: '可选：本地关键词（最多 8 个）' },
+        tags: { type: 'array', items: { type: 'string' }, description: '可选：本地标签（最多 20 个）' },
+        note: { type: 'string', description: '可选：本地注释（什么时候用、怎么用；写入 localNote）' },
+        usage: { type: 'string', description: '可选：用法提示' },
       },
       required: ['messageId'],
       additionalProperties: false,

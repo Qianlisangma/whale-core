@@ -5,6 +5,7 @@
 // 计费与限额由 billing.js 提供：按 DSH 会话 Token 投影分账到总账、每个账号和每个群；不主动联网。
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { QQ_DEFAULTS, normalizeQqConfig, isPlainObject } from './defaults.js';
 import { buildWakePrompt, buildPurposePrompt, attachmentLabel } from './prompt.js';
@@ -1816,10 +1817,37 @@ export function createQqModule({
     } catch { return ''; }
   }
 
+  /** 本地表情图：只允许 dataRoot/state/stickers/files 下的 PNG/JPEG/GIF/WebP，返回 file:/// URL 交给 SnowLuma 发送。 */
+  function allowedStickerLocalFile(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    let p = raw;
+    if (/^file:\/\//i.test(raw)) {
+      try {
+        const u = new URL(raw);
+        if (u.protocol !== 'file:' || u.host) return '';
+        p = decodeURIComponent(u.pathname);
+        if (/^\/[A-Za-z]:\//.test(p)) p = p.slice(1);
+      } catch { return ''; }
+    } else if (!path.isAbsolute(raw)) {
+      return '';
+    }
+    let abs;
+    try { abs = path.resolve(p); } catch { return ''; }
+    const root = path.resolve(dataRoot, 'state', 'stickers', 'files');
+    const rel = path.relative(root, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return '';
+    if (!/\.(png|jpe?g|gif|webp)$/i.test(abs)) return '';
+    try { if (!fs.statSync(abs).isFile()) return ''; } catch { return ''; }
+    return pathToFileURL(abs).href;
+  }
+
   function stickerImageRef(entry) {
     const byUrl = allowedImageUrl(entry?.url);
     if (byUrl) return byUrl;
-    return allowedImageUrl(entry?.file);
+    const byFile = allowedImageUrl(entry?.file);
+    if (byFile) return byFile;
+    return allowedStickerLocalFile(entry?.file) || allowedStickerLocalFile(entry?.url) || '';
   }
 
   function publicSticker(entry) {
@@ -2124,6 +2152,24 @@ export function createQqModule({
         image: { mimeType: decoded.mimeType, bytes: decoded.bytes, data: Buffer.from(decoded.buf).toString('base64') },
         ...extras,
       };
+    }
+    // 本地表情图片（dataRoot/state/stickers/files 下的文件）：直接读盘返回给模型看图，不走网络。
+    const localRef = allowedStickerLocalFile(entry.file) || allowedStickerLocalFile(entry.url);
+    if (localRef) {
+      try {
+        const buf = fs.readFileSync(fileURLToPath(localRef));
+        if (buf.length > maxBytes) return { ok: false, code: 'image_fetch_failed', error: `表情图片超过大小上限（${maxBytes} 字节）` };
+        const mime = sniffImageMime(buf);
+        if (!mime) return { ok: false, code: 'sticker_no_image', error: `表情 ${ref} 的本地文件无法识别为图片` };
+        const extras = await gifExtras(buf, mime);
+        return {
+          ok: true, sticker: publicSticker(entry),
+          image: { mimeType: mime, bytes: buf.length, data: buf.toString('base64') },
+          ...extras,
+        };
+      } catch (e) {
+        return { ok: false, code: 'image_fetch_failed', error: String(e?.message || e).slice(0, 300) };
+      }
     }
     let imageRef = String(allowedImageUrl(entry.url) || '').trim();
     if (!imageRef) imageRef = fallbackQqStickerUrl(entry.id);
@@ -4234,6 +4280,21 @@ export function createQqModule({
     };
   }
 
+  /** 管理面板删除 QQ 来源表情：先从 QQ 收藏夹删除（delete_custom_face），成功后由调用方移除本地目录。 */
+  async function adminDeleteSticker(entry) {
+    if (!entry || entry.source !== 'qq') return { ok: true, skipped: true, qqDeleted: false };
+    const emojiId = String(entry.resId || entry.id || '').trim();
+    if (!emojiId) return { ok: false, error: 'missing_emoji_id', message: '该表情缺少 QQ emoji_id，无法从 QQ 收藏删除' };
+    if (typeof gateway?.call !== 'function') return { ok: false, error: 'gateway_unavailable', message: 'QQ 网关不可用，无法从 QQ 收藏删除' };
+    try {
+      const raw = await gateway.call('delete_custom_face', { emoji_id: emojiId });
+      stickerGatewayData(raw, 'delete_custom_face');
+      return { ok: true, qqDeleted: true };
+    } catch (e) {
+      return { ok: false, ambiguous: e?.ambiguous === true, error: String(e?.message || e).slice(0, 300) };
+    }
+  }
+
   return {
     cfg,
     config: cfg,
@@ -4254,6 +4315,10 @@ export function createQqModule({
     sendPrivateText,
     sendGroupText,
     executeTool,
+    /** 管理面板用：把 QQ 收藏表情目录同步进本地表情库。 */
+    syncStickersFromQq: (opts = {}) => syncStickersFromQq(opts || {}),
+    /** 管理面板用：删除 QQ 来源表情时先从 QQ 收藏夹删除。 */
+    adminDeleteSticker,
     /** 手动立即唤醒某个会话（主要用于测试/集成调试）。 */
     wakeNow: (sceneKey, reason = 'manual') => runWake(sceneKey, reason),
     /** 统一主动联系（目的机制）：资格快照 / 白名单私聊唤醒 / 发送回执监听。 */
