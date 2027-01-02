@@ -2953,10 +2953,244 @@ window.__ModuleLoader__.load({
         confirmState ? h(GcConfirmModal, { state: confirmState, onClose: () => setConfirmState(null) }) : null);
     }
 
+    // ── 自我层（数字生命）：她的《我是谁》/ 此刻 / 心愿单 / 拒绝 / 自省 / 注入预览 ──
+    const SELF_CSS = `
+.wcs-mood { display:flex; flex-direction:column; gap:4px; padding:12px 14px; border-radius:12px; background:color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-2)); border:1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, var(--dsw-alias-border-l1)); }
+.wcs-mood .big { font-size:20px; font-weight:650; color:var(--dsw-alias-label-primary); line-height:1.3; }
+.wcs-mood .why { font-size:12.5px; color:var(--dsw-alias-label-secondary); line-height:1.6; overflow-wrap:anywhere; }
+.wcs-mood .left { font-size:11.5px; color:var(--dsw-alias-label-secondary); }
+.wcs-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; }
+.wcs-cell { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; padding:10px 12px; background:var(--dsw-alias-bg-layer-2); display:flex; flex-direction:column; gap:4px; min-width:0; }
+.wcs-cell .k { font-size:11.5px; color:var(--dsw-alias-label-secondary); }
+.wcs-cell .v { font-size:13px; color:var(--dsw-alias-label-primary); line-height:1.65; overflow-wrap:anywhere; }
+.wcs-cell ul { margin:0; padding-left:16px; }
+.wcs-profile { display:flex; flex-direction:column; gap:10px; }
+.wcs-sec { border-left:2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); padding-left:10px; }
+.wcs-sec-title { font-size:12px; font-weight:650; color:var(--dsw-alias-label-secondary); }
+.wcs-sec-body p { margin:2px 0 0; font-size:13.5px; line-height:1.75; color:var(--dsw-alias-label-primary); white-space:pre-wrap; overflow-wrap:anywhere; }
+.wcs-list { display:flex; flex-direction:column; gap:6px; }
+.wcs-row { display:flex; gap:8px; align-items:flex-start; padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:9px; background:var(--dsw-alias-bg-layer-2); }
+.wcs-row .main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.wcs-row .t { font-size:13px; color:var(--dsw-alias-label-primary); font-weight:600; overflow-wrap:anywhere; }
+.wcs-row .d { font-size:12px; color:var(--dsw-alias-label-secondary); line-height:1.6; overflow-wrap:anywhere; }
+.wcs-row .m { font-size:11px; color:var(--dsw-alias-label-secondary); white-space:nowrap; }
+.wcs-ver { border:1px solid var(--dsw-alias-border-l1); border-radius:9px; background:var(--dsw-alias-bg-layer-2); }
+.wcs-ver-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; width:100%; text-align:left; padding:8px 10px; border:none; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; cursor:pointer; }
+.wcs-ver-head:hover { background:color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent); }
+.wcs-ver-head .t { font-size:12.5px; font-weight:600; }
+.wcs-ver-head .d { font-size:12px; color:var(--dsw-alias-label-secondary); flex:1; min-width:80px; overflow-wrap:anywhere; }
+.wcs-ver-head .m { font-size:11px; color:var(--dsw-alias-label-secondary); }
+.wcs-ver .wcg-preview { margin:0 10px 10px; }
+.wcs-run { border:1px solid var(--dsw-alias-border-l1); border-radius:9px; padding:0 10px; background:var(--dsw-alias-bg-layer-2); }
+.wcs-run summary { cursor:pointer; padding:8px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12.5px; color:var(--dsw-alias-label-primary); }
+.wcs-run .body { padding:2px 0 10px; display:flex; flex-direction:column; gap:5px; font-size:12.5px; line-height:1.65; color:var(--dsw-alias-label-primary); overflow-wrap:anywhere; }
+.wcs-run .body .k { color:var(--dsw-alias-label-secondary); }
+.wcs-pv { display:flex; flex-direction:column; gap:8px; }
+.wcs-empty { font-size:12.5px; color:var(--dsw-alias-label-secondary); line-height:1.65; }
+`;
+
+    const WCS_RUN_STATUS = { ok: '完成', failed: '失败' };
+    const WCS_TRIGGER = { schedule: '定时', manual: '手动', catchup: '补跑' };
+    const WCS_INTENT = { open: '刚立下', doing: '在做', done: '做到了', dropped: '放下了' };
+    function wcsIntentTone(s) { return s === 'done' ? 'ok' : s === 'doing' ? 'brand' : s === 'dropped' ? 'warn' : 'idle'; }
+
+    function wcsSections(text) {
+      const out = [];
+      const lines = String(text || '').replace(/\r/g, '').split('\n');
+      let cur = null;
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) continue;
+        const m = /^#{1,3}\s*(.+?)\s*$/.exec(line);
+        if (m) { cur = { title: m[1], lines: [] }; out.push(cur); continue; }
+        if (!cur) { cur = { title: '', lines: [] }; out.push(cur); }
+        cur.lines.push(line.replace(/^[-*•]\s*/, ''));
+      }
+      return out;
+    }
+
+    function SelfTab() {
+      const [data, setData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [error, setError] = useState('');
+      const [openVer, setOpenVer] = useState(null);
+      const [showPreview, setShowPreview] = useState(false);
+      const reqRef = useRef(0);
+
+      const load = async (silent) => {
+        const id = ++reqRef.current;
+        if (!silent) setError('');
+        try {
+          const res = await api('/self/panel');
+          if (id !== reqRef.current) return;
+          setData(res); setError('');
+        } catch (e) {
+          if (id !== reqRef.current) return;
+          setError(panelErrorText(e));
+        } finally { if (id === reqRef.current) setLoading(false); }
+      };
+      useEffect(() => { void load(); }, []);
+
+      if (loading && !data) return h('div', { className: 'wcp-card' }, '正在读取她的自我…');
+      if (error && !data) return h(PanelState, { error: true, onRetry: () => void load() }, error);
+
+      const st = data.state || {};
+      const profile = data.profile || null;
+      const versions = Array.isArray(data.versions) ? data.versions : [];
+      const runs = Array.isArray(data.runs) ? data.runs : [];
+      const intents = Array.isArray(data.intentions) ? data.intentions : [];
+      const declines = Array.isArray(data.declines) ? data.declines : [];
+      const preview = data.preview || {};
+      const active = intents.filter((i) => i.status === 'open' || i.status === 'doing');
+      const cfg = data.config || {};
+      const rcfg = cfg.reflect || {};
+      const chars = profile ? String(profile.content || '').length : 0;
+      const maxChars = Number(rcfg.profileMaxChars) || 600;
+      const energy = Number.isFinite(Number(st.energy)) ? Number(st.energy) : 0.5;
+      const nextRun = data.nextRunAt ? panelTime(Date.parse(data.nextRunAt)) : '';
+      const tagLine = data.enabled
+        ? (data.dryRun ? '演练中：自省只记录，不落库也不注入。' : `自省每天 ${rcfg.time || '23:40'}（${rcfg.timeZone || 'Asia/Shanghai'}）${data.schedulerRunning ? '，调度中' : ''}${nextRun ? ` · 下次 ${nextRun}` : ''}。`)
+        : '自我层已关闭：不注入、不自省，数据保留。';
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+        error ? h('div', { className: 'wcp-notice err', role: 'alert' }, error) : null,
+
+        h('div', { className: 'wcp-summary' },
+          h('span', { className: 'wcp-stat' }, '状态 ', h('b', null, data.enabled ? (data.dryRun ? '演练' : '已启用') : '已关闭')),
+          h('span', { className: 'wcp-stat' }, '版本 ', h('b', null, profile ? `v${profile.version}` : '—')),
+          h('span', { className: 'wcp-stat' }, '惦记的事 ', h('b', null, String(active.length))),
+          h('span', { className: 'wcp-help' }, tagLine)),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '此刻的她'),
+            h('div', { className: 'wcg-actions' },
+              h('button', { type: 'button', className: 'wcp-btn sm', disabled: !!loading, onClick: () => void load() }, loading ? '刷新中…' : '刷新'))),
+          st.mood
+            ? h('div', { className: 'wcs-mood' },
+                h('div', { className: 'big' }, st.mood),
+                st.moodWhy ? h('div', { className: 'why' }, st.moodWhy) : null,
+                h('div', { className: 'left' }, `挂到 ${panelTime(st.moodExpiresAt)} · 还剩约 ${st.moodHoursLeft} 小时`))
+            : h('div', { className: 'wcs-empty' }, '此刻没有挂着的心情。今晚 23:40 的自省会写下一份。'),
+          h('div', { className: 'wcs-grid' },
+            h('div', { className: 'wcs-cell' },
+              h('div', { className: 'k' }, '劲头'),
+              h('div', { className: 'v' }, energy.toFixed(2), ' ', h('span', { className: 'wcp-help' }, energy >= 0.6 ? '挺有劲' : energy <= 0.4 ? '有点蔫' : '平常')),
+              h('div', { className: 'wcg-bar' }, h('i', { style: { width: `${Math.round(energy * 100)}%` } }))),
+            h('div', { className: 'wcs-cell' },
+              h('div', { className: 'k' }, '心事'),
+              Array.isArray(st.focus) && st.focus.length
+                ? h('ul', { className: 'v' }, st.focus.map((f, i) => h('li', { key: i }, f)))
+                : h('div', { className: 'v' }, '—')),
+            h('div', { className: 'wcs-cell' },
+              h('div', { className: 'k' }, '没说出口的话'),
+              Array.isArray(st.unsent) && st.unsent.length
+                ? st.unsent.map((u, i) => h('div', { key: i, className: 'v' }, `“${u.text}”`))
+                : h('div', { className: 'v' }, '—')),
+            h('div', { className: 'wcs-cell' },
+              h('div', { className: 'k' }, '还惦记着'),
+              active.length
+                ? h('ul', { className: 'v' }, active.map((it) => h('li', { key: it.id }, it.title)))
+                : h('div', { className: 'v' }, '—')))),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '《我是谁》'),
+            h('div', { className: 'wcg-actions' },
+              profile ? h('span', { className: 'wcp-badge' }, `第 ${profile.version} 版`) : null,
+              profile ? h('span', { className: 'wcp-badge' }, `${chars} / ${maxChars} 字`) : null,
+              profile ? h('span', { className: 'wcp-help' }, `她自己写于 ${panelTime(profile.updatedAt)}`) : null)),
+          profile
+            ? h('div', { className: 'wcs-profile' }, wcsSections(profile.content).map((sec, i) =>
+                h('div', { key: i, className: 'wcs-sec' },
+                  sec.title ? h('div', { className: 'wcs-sec-title' }, sec.title) : null,
+                  sec.lines.map((line, j) => h('p', { key: j }, line)))))
+            : h('div', { className: 'wcs-empty' }, '她还没有写下《我是谁》。这是她自己写的第一人称档案，只能看，不能从这儿替她改。'),
+          h('div', { className: 'wcp-help' }, `她自己写、自己改：全局至少隔 ${rcfg.revisionCooldownDays ?? 7} 天、同一段至少隔 ${rcfg.sectionCooldownDays ?? 14} 天才能动一处。你只能看，不能替她改。`),
+          versions.length
+            ? h('div', { className: 'wcs-list' }, versions.map((v) => {
+                const open = openVer === v.version;
+                return h('div', { key: v.version, className: 'wcs-ver' },
+                  h('button', { type: 'button', className: 'wcs-ver-head', 'aria-expanded': open, onClick: () => setOpenVer(open ? null : v.version) },
+                    h('span', { className: 'wcp-badge' }, `v${v.version}`),
+                    h('span', { className: 't' }, v.section === 'bootstrap' ? '初版' : (v.section ? `改了「${v.section}」` : '—')),
+                    h('span', { className: 'd' }, v.reason || ''),
+                    h('span', { className: 'm' }, panelTime(v.createdAt))),
+                  open ? h('pre', { className: 'wcg-preview' }, v.content) : null);
+              }))
+            : null),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '心愿单'),
+            h('span', { className: 'wcp-help' }, `${active.length} / ${rcfg.intentionsActiveMax ?? 3} 件惦记着 · 她自己立、自己了结；立下 6 小时后，可以成为她主动找你说话的由头`)),
+          intents.length
+            ? h('div', { className: 'wcs-list' }, intents.map((it) => h('div', { key: it.id, className: 'wcs-row' },
+                h('span', { className: `wcp-badge ${wcsIntentTone(it.status)}` }, WCS_INTENT[it.status] || it.status),
+                h('div', { className: 'main' },
+                  h('div', { className: 't' }, it.title),
+                  it.why ? h('div', { className: 'd' }, it.why) : null,
+                  it.closeReason ? h('div', { className: 'd' }, `了结：${it.closeReason}`) : null),
+                h('div', { className: 'm' }, panelTime((it.status === 'done' || it.status === 'dropped') ? (it.closedAt || it.updatedAt) : it.updatedAt)))))
+            : h('div', { className: 'wcs-empty' }, '她还没有自己立下想做的事。')),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '她说过的「不」'),
+            h('span', { className: 'wcp-help' }, '自省时从她当天的话里认出来的拒绝与边界')),
+          declines.length
+            ? h('div', { className: 'wcs-list' }, declines.map((d) => h('div', { key: d.id, className: 'wcs-row' },
+                h('span', { className: 'wcp-badge warn' }, '不'),
+                h('div', { className: 'main' },
+                  h('div', { className: 't' }, d.what),
+                  d.why ? h('div', { className: 'd' }, d.why) : null),
+                h('div', { className: 'm' }, panelTime(d.at)))))
+            : h('div', { className: 'wcs-empty' }, '还没有记下过拒绝。')),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '最近自省'),
+            h('span', { className: 'wcp-help' }, '每天 23:40 过一遍今天：心情、心事、要不要改《我是谁》、心愿、留到明天的话')),
+          runs.length
+            ? h('div', { className: 'wcs-list' }, runs.map((run, i) => {
+                const o = run.output && typeof run.output === 'object' ? run.output : null;
+                return h('details', { key: run.day, className: 'wcs-run', open: i === 0 ? true : undefined },
+                  h('summary', null,
+                    h('span', { className: `wcp-badge ${run.status === 'ok' ? 'ok' : 'err'}` }, WCS_RUN_STATUS[run.status] || run.status),
+                    h('b', null, run.day),
+                    h('span', { className: 'wcp-help' }, `${WCS_TRIGGER[run.trigger] || run.trigger || '—'} · ${run.status === 'ok' ? (run.applied ? '已落库' : '演练未落库') : '未落库'} · ${panelTime(run.createdAt)}`)),
+                  h('div', { className: 'body' },
+                    run.status !== 'ok' ? h('div', null, h('span', { className: 'k' }, '失败原因：'), run.error || '未知') : null,
+                    o ? h('div', null, h('span', { className: 'k' }, '心情：'), `${o.mood || '—'}${o.mood_why ? `（${o.mood_why}）` : ''}`) : null,
+                    o && Array.isArray(o.focus) && o.focus.length ? h('div', null, h('span', { className: 'k' }, '心事：'), o.focus.join('；')) : null,
+                    o && o.tomorrow ? h('div', null, h('span', { className: 'k' }, '明天想做：'), o.tomorrow) : null,
+                    o && o.unsent ? h('div', null, h('span', { className: 'k' }, '没说出口：'), `“${o.unsent}”`) : null,
+                    o && Array.isArray(o.opinion_changes) && o.opinion_changes.length ? h('div', null, h('span', { className: 'k' }, '改了看法：'), o.opinion_changes.map((x) => `${x.about}：${x.from || '?'} → ${x.to || '?'}${x.why ? `（${x.why}）` : ''}`).join('；')) : null,
+                    o && Array.isArray(o.declines) && o.declines.length ? h('div', null, h('span', { className: 'k' }, '拒绝：'), o.declines.map((x) => `${x.what}${x.why ? `（${x.why}）` : ''}`).join('；')) : null,
+                    o && Array.isArray(o.intentions) && o.intentions.length ? h('div', null, h('span', { className: 'k' }, '心愿变动：'), o.intentions.map((x) => `${x.op === 'add' ? '立下' : x.op === 'close' ? '了结' : '更新'}${x.title ? `「${x.title}」` : ''}`).join('；')) : null,
+                    o && o.self_revision ? h('div', null, h('span', { className: 'k' }, '改了《我是谁》：'), `「${o.self_revision.section || ''}」${o.self_revision.reason ? `（${o.self_revision.reason}）` : ''}`) : null));
+              }))
+            : h('div', { className: 'wcs-empty' }, '还没有自省记录。今晚 23:40 起每天一次。')),
+
+        h('div', { className: 'wcg-panel' },
+          h('div', { className: 'wcg-subhead' },
+            h('h3', null, '实际注入预览'),
+            h('button', { type: 'button', className: 'wcp-btn sm', 'aria-expanded': showPreview, onClick: () => setShowPreview((v) => !v) }, showPreview ? '收起预览' : '展开预览')),
+          h('div', { className: 'wcp-help' }, `醒来包：隔 ${cfg.wakeGapHours ?? 6} 小时以上重新开口时注入一次（≤${cfg.wakeBlockMaxChars ?? 400} 字）；常驻块：平时每轮（≤${cfg.blockMaxChars ?? 320} 字）；对外：群聊/空间/B 站只给公开节选。只读预览，不会动 last_wake_at。`),
+          showPreview ? h('div', { className: 'wcs-pv' },
+            h('div', { className: 'wcs-sec-title' }, '醒来包'),
+            preview.wake ? h('pre', { className: 'wcg-preview' }, preview.wake) : h('div', { className: 'wcs-empty' }, '（暂无）'),
+            h('div', { className: 'wcs-sec-title' }, '常驻块'),
+            preview.normal ? h('pre', { className: 'wcg-preview' }, preview.normal) : h('div', { className: 'wcs-empty' }, '（暂无）'),
+            h('div', { className: 'wcs-sec-title' }, '对外公开节选'),
+            preview.public ? h('pre', { className: 'wcg-preview' }, preview.public) : h('div', { className: 'wcs-empty' }, '（暂无）')) : null));
+    }
+
     function GrowthPage() {
       const [tab, setTab] = useState('growth');
       const [growthCount, setGrowthCount] = useState(null);
       const [relCount, setRelCount] = useState(null);
+      const [selfCount, setSelfCount] = useState(null);
       useEffect(() => {
         let alive = true;
         const loadCounts = () => {
@@ -2965,22 +3199,27 @@ window.__ModuleLoader__.load({
             setGrowthCount((Number(res.growth?.active) || 0) + (Number(res.growth?.candidate) || 0));
             setRelCount(Number(res.relationships?.total) || 0);
           }).catch(() => {});
+          api('/self/status').then((res) => {
+            if (!alive) return;
+            setSelfCount((Number(res.profile?.version) || 0) > 0 ? (Array.isArray(res.intentions) ? res.intentions.length : 0) : 0);
+          }).catch(() => {});
         };
         void loadCounts();
         window.addEventListener('whale-core:growth-changed', loadCounts);
         return () => { alive = false; window.removeEventListener('whale-core:growth-changed', loadCounts); };
       }, []);
       return h('div', { className: 'wcp-page' },
-        h('style', null, PANEL_CSS + GROWTH_CSS),
+        h('style', null, PANEL_CSS + GROWTH_CSS + SELF_CSS),
         h('div', { className: 'wcp-wrap' },
           h('div', { className: 'wcp-head' },
             h('div', null,
               h('h1', { className: 'wcp-title' }, '小汐成长'),
-              h('div', { className: 'wcp-sub' }, '她慢慢长出来的样子，以及她和每个人的关系。可看、可改；手改的分数会覆盖自动计算，留空并保存即恢复自动。')),
-            h('div', { className: 'wcg-tabs', role: 'tablist', 'aria-label': '成长层与关系层' },
+              h('div', { className: 'wcp-sub' }, '她慢慢长出来的样子、她和每个人的关系，以及她自己的《我是谁》。成长层和关系层可看、可改；自我是她自己写的，只能看。')),
+            h('div', { className: 'wcg-tabs', role: 'tablist', 'aria-label': '成长层、关系层与自我' },
               h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'growth', className: `wcg-tab${tab === 'growth' ? ' on' : ''}`, onClick: () => setTab('growth') }, '成长层', growthCount !== null ? h('small', null, String(growthCount)) : null),
-              h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'rel', className: `wcg-tab${tab === 'rel' ? ' on' : ''}`, onClick: () => setTab('rel') }, '关系层', relCount !== null ? h('small', null, String(relCount)) : null))),
-          tab === 'growth' ? h(GrowthLayerTab) : h(RelationshipLayerTab)));
+              h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'rel', className: `wcg-tab${tab === 'rel' ? ' on' : ''}`, onClick: () => setTab('rel') }, '关系层', relCount !== null ? h('small', null, String(relCount)) : null),
+              h('button', { type: 'button', role: 'tab', 'aria-selected': tab === 'self', className: `wcg-tab${tab === 'self' ? ' on' : ''}`, onClick: () => setTab('self') }, '自我', selfCount !== null ? h('small', null, String(selfCount)) : null))),
+          tab === 'growth' ? h(GrowthLayerTab) : tab === 'rel' ? h(RelationshipLayerTab) : h(SelfTab)));
     }
 
     function registerWhalePanels(ctx) {

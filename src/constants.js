@@ -1,7 +1,7 @@
 // 全局常量：应用标识、版本、接口前缀、数据目录约定。
 export const APP_ID = 'whale-core';
 export const APP_TITLE = '鲸小汐核心';
-export const VERSION = '0.4.1';
+export const VERSION = '0.5.0';
 
 // DSH 宿主插件注册给设置页/控制台的同源接口前缀。
 export const API_PREFIX = '/dsh-whale-core/api';

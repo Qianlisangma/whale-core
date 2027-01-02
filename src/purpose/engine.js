@@ -380,7 +380,7 @@ function compareCandidates(a, b) {
  * @param {{setInterval?:Function, clearInterval?:Function}|null} [deps.timers]
  */
 export function createPurposeService({
-  getConfig, memory = null, qq = null, dataDir, logger = null,
+  getConfig, memory = null, qq = null, self = null, dataDir, logger = null,
   now = () => Date.now(), random = Math.random, timers = null,
 } = {}) {
   if (typeof dataDir !== 'string' || !dataDir.trim()) {
@@ -711,6 +711,59 @@ export function createPurposeService({
           }
         } catch (e) {
           warn(`working 查询异常：${errMessage(e)}`);
+        }
+      }
+    }
+
+    // 自我层：她自己立的心愿（own）和昨晚想说没说出口的话（unsent）。
+    // 只在 config.self.purpose.ownSource === true 且注入了 self 服务时生效；
+    // 不占用 purpose.sources 的四个键，避免改变现有配置结构。
+    if (self && typeof self.listIntentions === 'function') {
+      let sp = null;
+      try { sp = getConfig?.()?.self?.purpose || null; } catch { sp = null; }
+      if (sp && sp.ownSource === true) {
+        try {
+          const minAgeMs = Math.max(0, Number(sp.minAgeHours) || 0) * 3600e3;
+          const active = self.listIntentions({ status: ['open', 'doing'] }) || [];
+          for (const it of active) {
+            if (!it || it.id === undefined || it.id === null) continue;
+            const id = String(it.id);
+            const title = truncateText(normalizeLine(it.title || ''), MAX_TITLE);
+            if (!id || !title) continue;
+            const updated = Number(it.updatedAt ?? it.updated_at ?? 0) || 0;
+            if (tNow - updated < minAgeMs) continue;
+            add({
+              key: `own:${id}`,
+              source: 'own',
+              type: 'own_intention',
+              label: '你惦记着的事',
+              title,
+              hint: truncateText(normalizeLine(`这是你自己立下的一件小事、还没做完：“${it.title}”。如果现在自然，可以顺口提一句或问一句；不想提就算了，别像在汇报任务。`), MAX_HINT),
+              priority: Number.isFinite(Number(sp.priority)) ? Number(sp.priority) : 45,
+              dueAt: null,
+              sourceId: id,
+            });
+          }
+          const unsent = typeof self.latestUnsent === 'function' ? self.latestUnsent() : null;
+          if (unsent && unsent.text) {
+            const since = Number(unsent.since) || 0;
+            const minUnsent = Math.max(0, Number(sp.unsentMinAgeHours) || 0) * 3600e3;
+            if (tNow - since >= minUnsent) {
+              add({
+                key: `unsent:${since}`,
+                source: 'unsent',
+                type: 'unsent',
+                label: '你留到今天的话',
+                title: truncateText(normalizeLine(unsent.text), MAX_TITLE),
+                hint: truncateText(normalizeLine(`你昨晚想说、但没对他说出口的一句话：“${unsent.text}”。如果现在气氛合适，可以自然地说出来；不想说就算了。`), MAX_HINT),
+                priority: Number.isFinite(Number(sp.unsentPriority)) ? Number(sp.unsentPriority) : 30,
+                dueAt: null,
+                sourceId: String(since),
+              });
+            }
+          }
+        } catch (e) {
+          warn(`self 心愿查询异常：${errMessage(e)}`);
         }
       }
     }

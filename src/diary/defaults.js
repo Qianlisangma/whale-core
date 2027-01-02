@@ -11,9 +11,10 @@ import { deepMerge, isPlainObject } from '../util.js';
 export const DIARY_DEFAULTS = Object.freeze({
   // 总开关
   enabled: true,
-  // 每天写日记的时间（HH:MM，配合 timeZone 判定）
-  time: '23:00',
-  // 日期与 23:00 判定使用的时区（IANA 名称）
+  // 每天写日记的时间（HH:MM，配合 timeZone 判定）。
+  // 默认 23:55：尽量把当天尾巴也收进日记；若不准点开机，启动补写会补最近几天缺的。
+  time: '23:55',
+  // 日期与每日计划时刻（默认 23:55）判定使用的时区（IANA 名称）
   timeZone: 'Asia/Shanghai',
   // 保存文件夹；空串 = 使用 paths.diaryDir
   dir: '',
@@ -25,17 +26,19 @@ export const DIARY_DEFAULTS = Object.freeze({
   maxTokens: 0,
   // 写作时是否附上成长层
   includeGrowth: true,
-  // 当天会话接续摘要是否作为素材（传给 materials provider 的 ctx）
-  includeWorkingMemory: true,
+  // 说明：旧版 includeWorkingMemory（把滚动工作摘要塞进素材）已移除。
+  // 那份摘要是场景级滚动状态、可能跨多天，是日记张冠李戴的来源之一；
+  // 现在日记素材只收目标日期当天的事件、非重复的自我动作和当天到期提醒。
   // 当天没有任何素材时：true 写简短安静日记；false 跳过（skipped_empty）
   writeEmptyDay: true,
   // 启动补写
   catchUp: true,
   catchUpMaxDays: 3,
-  // 已存在同名文件时的默认策略：skip / append / overwrite
+  // 已存在同名文件时的策略：skip（默认，跳过）/ overwrite（显式要求时整篇覆盖）
   onExists: 'skip',
-  // 当天素材包上限（字符数，超出由服务截断并注明）
-  dayMaterialsMaxChars: 30000,
+  // 当天素材包上限（字符数）。内置素材 provider 超限时会保留重要部分并明示【素材不完整】；
+  // 服务层对任意自定义 materials 仍会兜底截断并注明。
+  dayMaterialsMaxChars: 60000,
   // 模型输出被截断（finish_reason=length 或无结束标点）时是否自动续写，及最多续写次数
   continueOnTruncate: true,
   continueMaxTimes: 3,
@@ -43,7 +46,7 @@ export const DIARY_DEFAULTS = Object.freeze({
   retries: 2,
 });
 
-export const ON_EXISTS_VALUES = Object.freeze(['skip', 'append', 'overwrite']);
+export const ON_EXISTS_VALUES = Object.freeze(['skip', 'overwrite']);
 
 function toBool(value, fallback) {
   return typeof value === 'boolean' ? value : fallback;
@@ -67,8 +70,8 @@ export function isValidTimeZone(timeZone) {
   }
 }
 
-/** 归一化 HH:MM；非法值回退到 fallback（默认 23:00）。 */
-export function normalizeTimeText(value, fallback = '23:00') {
+/** 归一化 HH:MM；非法值回退到 fallback（默认 23:55）。 */
+export function normalizeTimeText(value, fallback = '23:55') {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
   if (!m) return fallback;
   const h = Number(m[1]);
@@ -95,6 +98,8 @@ export function normalizeDiarySettings(raw = {}) {
   }
 
   const s = deepMerge(DIARY_DEFAULTS, input);
+  // 旧配置遗留的滚动摘要开关已废弃：清掉，避免继续出现在有效设置或状态里误导。
+  delete s.includeWorkingMemory;
 
   s.enabled = toBool(s.enabled, DIARY_DEFAULTS.enabled);
   s.time = normalizeTimeText(s.time, DIARY_DEFAULTS.time);
@@ -110,7 +115,6 @@ export function normalizeDiarySettings(raw = {}) {
 
   s.maxTokens = toNonNegInt(s.maxTokens, DIARY_DEFAULTS.maxTokens);
   s.includeGrowth = toBool(s.includeGrowth, DIARY_DEFAULTS.includeGrowth);
-  s.includeWorkingMemory = toBool(s.includeWorkingMemory, DIARY_DEFAULTS.includeWorkingMemory);
   s.writeEmptyDay = toBool(s.writeEmptyDay, DIARY_DEFAULTS.writeEmptyDay);
   s.catchUp = toBool(s.catchUp, DIARY_DEFAULTS.catchUp);
   s.catchUpMaxDays = toNonNegInt(s.catchUpMaxDays, DIARY_DEFAULTS.catchUpMaxDays);

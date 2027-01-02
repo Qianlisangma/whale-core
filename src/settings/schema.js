@@ -398,11 +398,14 @@ function helpFor(path) {
     'memory.retrieval.readMaxCallsPerTurn': '同一轮最多读取几次（默认 3）；每次读取默认最多 1200 字。',
     'memory.sharing.sensitiveNeverCrossScene': '硬规则：sensitive 内容永不跨场景，不可关。',
     'memory.events.keepDays': '原始事件保留天数；0 = 永久。被引用为证据的片段随记忆长期保留。',
-    'diary.time': '每天写日记的时间（24 小时制 HH:MM，按设定的时区）。',
+    'diary.time': '每天写日记的时间（24 小时制 HH:MM，按设定的时区，默认 23:55）。',
     'diary.dir': '日记保存目录；留空使用默认 <数据目录>/diary。',
     'diary.writeEmptyDay': '当天没有任何素材时是否仍写一小段安静的日记。',
     'diary.catchUp': '启动后补写漏掉的日记。',
     'diary.catchUpMaxDays': '补写窗口最多几天（默认 3）。',
+    'diary.includeGrowth': '写作时附上当前成长层；只在写当天日记时生效，补写过去日期不注入（避免用现在的心情改写过去）。',
+    'diary.onExists': '同名日记已存在时：默认 skip（跳过，不重复写）；overwrite 覆盖。不再支持追加（同一天多份草稿会互相矛盾）。',
+    'diary.dayMaterialsMaxChars': '当天素材包字符上限（默认 60000）。内置素材超限时会明示【素材不完整】；不会静默丢条。',
     'opinionBox.reflect.intervalMinutes': '定时反思唤醒的间隔（5~1440 分钟，默认 60）。',
     'opinionBox.notify.enabled': '是否允许第 3 档严重故障私聊提醒主人（1/2 档永远不会通知）。',
     'qzone.enabled': '打开后才会轮询 QQ 空间；需要先填好机器人 QQ、主人 QQ 与 SnowLuma 连接。',
@@ -483,7 +486,7 @@ function inferField(path, value) {
   if (full === 'memory.sharing.policy') options = ['source_default', 'all_shared', 'conservative'];
   if (full === 'persona.growth.mode') options = ['suggest', 'auto'];
   if (full === 'memory.selfActions.contentKeep') options = ['full', 'summary'];
-  if (full === 'diary.onExists') options = ['skip', 'overwrite', 'append'];
+  if (full === 'diary.onExists') options = ['skip', 'overwrite'];
   if (full === 'memory.retrieval.searchDefaultScope') options = ['all', 'daily', 'permanent', 'owner', 'promise', 'lexicon', 'anchor', 'doc', 'transcript', 'self'];
   if (full === 'memory.vector.provider') options = ['local', 'cloud'];
   if (full === 'memory.consolidation.time' || full === 'memory.audit.time') type = 'time';

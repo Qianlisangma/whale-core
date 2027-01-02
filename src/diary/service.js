@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { normalizeDiarySettings } from './defaults.js';
 import { DEFAULT_DATA_DIR } from '../paths.js';
+import { formatDateTime } from '../util.js';
 import {
   PROMPT_VERSION,
   buildDiaryPrompt,
@@ -247,17 +248,16 @@ export function createDiaryService(deps = {}) {
 
   function fetchMaterials(dateStr, s) {
     const arg = {
-      includeWorkingMemory: s.includeWorkingMemory,
-      includeGrowth: s.includeGrowth,
       timeZone: s.timeZone,
+      maxChars: s.dayMaterialsMaxChars,
     };
     if (typeof materials === 'function') return materials(dateStr, arg);
     if (materials && typeof materials.forDate === 'function') return materials.forDate(dateStr, arg);
     return '';
   }
 
-  async function loadPersona(s, dateStr) {
-    const arg = { includeGrowth: s.includeGrowth, dateStr, timeZone: s.timeZone };
+  async function loadPersona(s, dateStr, includeGrowth) {
+    const arg = { includeGrowth: Boolean(includeGrowth), dateStr, timeZone: s.timeZone };
     let res;
     if (typeof persona === 'function') res = await persona(arg);
     else if (typeof getPersonaText === 'function') res = await getPersonaText(arg);
@@ -267,7 +267,7 @@ export function createDiaryService(deps = {}) {
     return {
       name: String(res.name ?? res.roleName ?? '').trim(),
       core: normalizeLlmText(res.core ?? res.corePersona ?? res.persona ?? res.text ?? '').trim(),
-      growth: s.includeGrowth ? normalizeLlmText(res.growth ?? res.growthText ?? '').trim() : '',
+      growth: includeGrowth ? normalizeLlmText(res.growth ?? res.growthText ?? '').trim() : '',
     };
   }
 
@@ -322,6 +322,13 @@ export function createDiaryService(deps = {}) {
     const s = settings();
     const startedMs = resolveNow(nowOpt);
     const startedAt = new Date(startedMs).toISOString();
+    // 真实的写作时刻与目标日期可能不是同一天（补写、跨午夜补跑、手动写过去）。
+    // 提示词必须如实告知真实时刻；只有目标日=真实当天时才注入“当前”成长层，
+    // 否则会把今天的心情/成长当成那一天的自己。
+    const actualDate = todayInZone(startedMs, s.timeZone);
+    const actualNow = formatDateTime(startedMs, s.timeZone);
+    const isToday = dateStr === actualDate;
+    const includeGrowthToday = Boolean(s.includeGrowth && isToday);
     const trig = TRIGGERS.has(trigger) ? trigger : 'manual';
     // 生成/续写可能耗时数十秒；durationMs 必须用单调时钟量真实耗时，
     // 不能复用注入的 nowOpt（手动生成/补写会传固定时间戳，否则恒为 0）。
@@ -421,21 +428,11 @@ export function createDiaryService(deps = {}) {
 
     try {
       const exists = await fileExists(filePath);
-      let mode = 'write';
+      // 同名文件已存在且不是强制重生成时：默认跳过；只有显式 overwrite 才整篇覆盖。
+      // 不再支持 append——同一日期追加第二篇生成稿，正是旧日记前后重复、互相矛盾的来源。
       if (exists && !force) {
         if (s.onExists === 'skip') {
           return await recordAndReturn({ status: 'skipped_exists', reason: 'exists' });
-        }
-        if (s.onExists === 'append') mode = 'append';
-        // overwrite → mode 保持 'write'
-      }
-
-      let existingText = null;
-      if (mode === 'append' && exists) {
-        try {
-          existingText = await fsp.readFile(filePath, 'utf8');
-        } catch (e) {
-          throw stepError('fs_error', `读取已有日记失败：${e?.message || e}`);
         }
       }
 
@@ -458,9 +455,13 @@ export function createDiaryService(deps = {}) {
       // ② 人格（核心人格 + 可选成长层）
       let pdata;
       try {
-        pdata = await loadPersona(s, dateStr);
+        pdata = await loadPersona(s, dateStr, includeGrowthToday);
       } catch (e) {
         throw stepError('persona_error', `读取人格失败：${e?.message || e}`);
+      }
+      // 人格卡是日记口吻的来源：没有卡宁可不写，也不生成通用 AI 助手腔的“日记”。
+      if (!String(pdata.core || '').trim()) {
+        throw stepError('persona_error', '人格卡为空，拒绝生成没有口吻的日记');
       }
 
       // ③ 构造提示词并调用模型
@@ -471,7 +472,9 @@ export function createDiaryService(deps = {}) {
         roleName: pdata.name,
         corePersona: pdata.core,
         growth: pdata.growth,
-        includeGrowth: s.includeGrowth,
+        includeGrowth: includeGrowthToday,
+        actualNow,
+        isBackfill: !isToday,
         materialsText: clipped.text,
         quiet,
       };
@@ -519,10 +522,7 @@ export function createDiaryService(deps = {}) {
       const finalText = accumulated.trim();
       if (!finalText) throw stepError('empty_output', '模型返回了空内容');
 
-      let content = finalText;
-      if (mode === 'append' && typeof existingText === 'string' && existingText.trim().length > 0) {
-        content = `${existingText.replace(/\s+$/, '')}\n\n${finalText}`;
-      }
+      const content = finalText;
 
       // ④ 原子写：先写同目录 .tmp，再 rename
       try {
@@ -685,15 +685,18 @@ export function createDiaryService(deps = {}) {
       return null;
     }
     const delay = Math.max(0, target - nowMs);
+    // 记住这次排期归属的“目标日期”。即使定时器因忙碌/休眠拖到午夜后才触发，
+    // 也写的仍是这个目标日的日记，不能按触发瞬间的日期写错天。
+    const targetDate = todayInZone(target, s.timeZone);
     timer = setTimeout(() => {
       timer = null;
-      onScheduledFire();
+      onScheduledFire(target, targetDate);
     }, delay);
     if (timer && typeof timer.unref === 'function') timer.unref();
     return target;
   }
 
-  function onScheduledFire() {
+  function onScheduledFire(targetMs, targetDate) {
     if (!schedulerRunning) return;
     const epoch = schedulerEpoch;
     const s0 = settings();
@@ -703,33 +706,26 @@ export function createDiaryService(deps = {}) {
     }
     // 定时器可能比目标时刻早几毫秒触发：未到点就重新排期
     const nowMs = resolveNow();
-    try {
-      const today = todayInZone(nowMs, s0.timeZone);
-      const dueMs = scheduledMsForDate(today, s0.time, s0.timeZone);
-      if (nowMs < dueMs) {
-        scheduleNext();
-        return;
-      }
-    } catch (e) {
-      log('warn', `判定定时时刻失败：${e?.message || e}`);
+    if (!(Number(targetMs) > 0) || nowMs < targetMs) {
       scheduleNext();
       return;
     }
+    const dateForRun = targetDate || todayInZone(targetMs, s0.timeZone);
 
     const run = enqueue(async () => {
       if (!schedulerRunning || schedulerEpoch !== epoch) return;
       const s = settings();
       if (!s.enabled) return;
-      // 先补过去漏掉的（不含当天），再以 schedule 触发写当天
+      // 先补目标日之前漏掉的（窗口以计划时刻为准），再以 schedule 触发写目标日。
       if (s.catchUp) {
         try {
-          await catchUp({ trigger: 'catchup', includeToday: false });
+          await catchUp({ trigger: 'catchup', includeToday: false, now: targetMs });
         } catch (e) {
           log('warn', `定时补写过去漏掉的日记失败：${e?.message || e}`);
         }
       }
       if (!schedulerRunning || schedulerEpoch !== epoch) return;
-      await generateToday({ trigger: 'schedule' });
+      await generateForDate(dateForRun, { trigger: 'schedule', now: targetMs });
     });
     run.finally(() => {
       if (schedulerRunning && schedulerEpoch === epoch) scheduleNext();

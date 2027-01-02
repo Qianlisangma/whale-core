@@ -11,7 +11,7 @@ import { ensureDataDirs, resolveDataDir, resolvePaths } from './paths.js';
 import { createLogger } from './logger.js';
 import { isLoopbackAddress, sendJson, sendBinary } from './http.js';
 import { openDatabase } from './db.js';
-import { safeJsonParse, formatDateTime, truncateText } from './util.js';
+import { safeJsonParse, formatDateTime, truncateText, dayString } from './util.js';
 import { createMemoryService } from './memory/service.js';
 import { createVectorIndexer } from './memory/vector-index.js';
 import { createEmbedder } from './embedding/client.js';
@@ -31,6 +31,7 @@ import { createPersonaService, createPersonaDocStore, readPersonaDocContent, res
 import { handlePersonaAdmin } from './persona/admin-api.js';
 import { createDiaryService } from './diary/service.js';
 import { createDiaryMaterials } from './integrations/diary-materials.js';
+import { createSelfService } from './self/service.js';
 import { createOpinionService, createOpinionReflector } from './opinions/index.js';
 import { createSettingsManager } from './settings/service.js';
 import {
@@ -183,18 +184,22 @@ function normalizePanelMemoryPatch(raw, existing) {
   return { patch };
 }
 
-function createDiaryPersonaProvider({ paths, persona, variables = null }) {
+export function createDiaryPersonaProvider({ paths, persona, variables = null }) {
   return async function personaProvider({ includeGrowth } = {}) {
     let core = '';
+    let name = '';
     try {
       const vars = typeof variables === 'function' ? variables() : variables;
+      // 角色名取人格模板变量里的 bot.name（设置 > QQ 状态 > 默认“鲸小汐”），
+      // 不能用 paths.roleId——那只是角色目录名（默认 default）。
+      name = String(vars?.botName ?? vars?.values?.['bot.name'] ?? '').trim();
       core = readPersonaDocContent(paths, 'core', vars).trim();
     } catch {}
     let growth = '';
     if (includeGrowth !== false && persona && typeof persona.composeGrowth === 'function') {
       try { growth = await persona.composeGrowth(); } catch {}
     }
-    return { name: paths.roleId, core, growth };
+    return { name: name || String(paths.roleId || '').trim(), core, growth };
   };
 }
 
@@ -506,12 +511,26 @@ export function createCoreRuntime({
     log.error('日记服务初始化失败（其余模块继续）', e);
   }
 
+  // ── 自我层（数字生命：我是谁 / 此刻心情 / 心愿单 / 夜间自省）──────────
+  let self = null;
+  try {
+    self = createSelfService({
+      db, config, llm: llmAdapter, now: clock, logger: log,
+      memory, persona, paths,
+      getPersonaCore: () => {
+        try { return readPersonaDocContent(paths, 'core', personaVariables()); } catch { return ''; }
+      },
+    });
+  } catch (e) {
+    log.error('自我层初始化失败（其余模块继续）', e);
+  }
+
   // ── DSH 会话池 / 场景上下文 / QQ 空间 ─────────────────────────────
   const getDshPort = () => {
     try { return Number(getService?.('webServer')?.port) || 0; } catch { return 0; }
   };
   const sessionPool = createDshSessionPool({ dataDir: paths.root, logger: log, getDshPort });
-  const contextBuilder = createPromptContextBuilder({ memory, persona, paths, variables: personaVariables });
+  const contextBuilder = createPromptContextBuilder({ memory, persona, paths, variables: personaVariables, self });
   // QQ 计费器：独立账本 + 限额器；用量来自 DSH session/history 的 tokenUsage 投影。
   const qqBilling = createQqBilling({
     getConfig: () => config,
@@ -610,7 +629,7 @@ export function createCoreRuntime({
   try {
     if (qq) {
       purpose = createPurposeService({
-        getConfig: () => config, memory, qq, dataDir: paths.root, logger: log, now: clock,
+        getConfig: () => config, memory, qq, dataDir: paths.root, logger: log, now: clock, self,
       });
       qq.setPurposeSentListener((evt) => purpose.noteSent(evt));
     }
@@ -1082,6 +1101,7 @@ export function createCoreRuntime({
         timers.push(embWatch);
       } catch {}
       try { diary?.startScheduler?.(); } catch (e) { log.error('日记调度启动失败', e); }
+      try { self?.startScheduler?.(); } catch (e) { log.error('自我层调度启动失败', e); }
       try { if (schedulersStarted) stickers?.startSemanticIndex?.(); } catch (e) { log.warn(`表情语义索引启动失败：${e?.message || e}`); }
       try {
         if (config.purpose?.enabled === true) purpose?.start?.();
@@ -1244,6 +1264,7 @@ export function createCoreRuntime({
     kickQqConnection = null;
     for (const t of timers.splice(0)) { try { clearTimeout(t); clearInterval(t); } catch {} }
     try { if (schedulersStarted) diary?.stop?.(); } catch {}
+    try { if (schedulersStarted) self?.stop?.(); } catch {}
     try { if (schedulersStarted) purpose?.stop?.(); } catch {}
     try { if (schedulersStarted) opinionReflector?.stop?.(); } catch {}
     try { if (schedulersStarted) memory.maintenance?.stop?.(); } catch {}
@@ -1403,6 +1424,73 @@ export function createCoreRuntime({
       }
       // ── 成长层 / 关系层 · 侧栏面板接口 ──────────────────────────────────
       if (await handlePersonaAdmin({ req, res, url, suffix, persona, readJsonBody, sendJson })) return;
+      // ── 自我层（数字生命）：只读状态 / 手动触发一次自省 ────────────────
+      if (suffix === '/self/status') {
+        if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+        if (!self) return sendJson(res, 503, { ok: false, error: 'self_unavailable' });
+        const tz = config.self?.reflect?.timeZone || 'Asia/Shanghai';
+        const today = dayString(clock(), tz);
+        return sendJson(res, 200, {
+          ok: true,
+          ...self.getStatus(),
+          profile: self.getProfile(),
+          versions: self.listVersions(10).map((v) => ({ version: v.version, section: v.section, reason: v.reason, createdAt: v.createdAt })),
+          declines: self.listDeclines(10),
+          lastRun: self.getRun(today),
+          preview: self.previewBlock(),
+        });
+      }
+      if (suffix === '/self/reflect') {
+        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+        if (!self) return sendJson(res, 503, { ok: false, error: 'self_unavailable' });
+        const body = await readJsonBody(req);
+        const tz = config.self?.reflect?.timeZone || 'Asia/Shanghai';
+        const day = String(body?.day || dayString(clock(), tz)).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return sendJson(res, 400, { ok: false, error: 'invalid_day' });
+        const out = await self.reflectForDay(day, { trigger: 'manual', force: body?.force === true });
+        return sendJson(res, 200, out);
+      }
+      if (suffix === '/self/panel') {
+        if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+        if (!self) return sendJson(res, 503, { ok: false, error: 'self_unavailable' });
+        try {
+          const cfg = self.settings();
+          return sendJson(res, 200, {
+            ok: true,
+            updatedAt: clock(),
+            ...self.getStatus(),
+            profile: self.getProfile(),
+            versions: self.listVersions(30),
+            runs: self.listRuns(20),
+            intentions: self.listIntentions({ limit: 50 }),
+            declines: self.listDeclines(20),
+            preview: self.previewBlock(),
+            config: {
+              wakeGapHours: cfg.wakeGapHours,
+              blockMaxChars: cfg.blockMaxChars,
+              wakeBlockMaxChars: cfg.wakeBlockMaxChars,
+              reflect: {
+                time: cfg.reflect.time, timeZone: cfg.reflect.timeZone,
+                profileMaxChars: cfg.reflect.profileMaxChars,
+                revisionCooldownDays: cfg.reflect.revisionCooldownDays,
+                sectionCooldownDays: cfg.reflect.sectionCooldownDays,
+                intentionsActiveMax: cfg.reflect.intentionsActiveMax,
+                useDiary: cfg.reflect.useDiary,
+              },
+            },
+          });
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, error: String(e?.message || e) });
+        }
+      }
+      if (suffix === '/self/bootstrap') {
+        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+        if (!self) return sendJson(res, 503, { ok: false, error: 'self_unavailable' });
+        const body = await readJsonBody(req);
+        if (body?.reset === true || body?.force === true) self.resetProfile();
+        const out = await self.ensureBootstrap({ useDiary: typeof body?.useDiary === 'boolean' ? body.useDiary : undefined });
+        return sendJson(res, 200, { ...out, profile: self.getProfile() });
+      }
       if (suffix === '/overview') {
         if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
         const overview = { ok: true, ...status() };
@@ -2289,8 +2377,8 @@ export function createCoreRuntime({
     get configExists() { return fs.existsSync(loaded.configPath); },
     dataDir: paths.root,
     logger: log,
-    services: { db, llm: llmAdapter, memory, persona, personaDocs, opinions, diary, reports, qzone, snowluma, qq, purpose, qqBilling, billingPricing, bili, webSearch, extensionHost, platforms: platformRegistry, stickers, slang, voice, opinionReflector },
-    db, llm: llmAdapter, memory, persona, personaDocs, opinions, diary, reports, qzone, snowluma, qq, purpose, qqBilling, billingPricing, bili, webSearch, extensionHost, platformRegistry, stickers, slang, voice, opinionReflector, opinionNotifier, sessionPool, contextBuilder,
+    services: { db, llm: llmAdapter, memory, persona, personaDocs, opinions, diary, self, reports, qzone, snowluma, qq, purpose, qqBilling, billingPricing, bili, webSearch, extensionHost, platforms: platformRegistry, stickers, slang, voice, opinionReflector },
+    db, llm: llmAdapter, memory, persona, personaDocs, opinions, diary, self, reports, qzone, snowluma, qq, purpose, qqBilling, billingPricing, bili, webSearch, extensionHost, platformRegistry, stickers, slang, voice, opinionReflector, opinionNotifier, sessionPool, contextBuilder,
     health,
     status,
     start,

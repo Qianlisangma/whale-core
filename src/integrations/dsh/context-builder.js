@@ -17,7 +17,7 @@ export function sceneRuleKind(sceneKey) {
  * @returns {(opts: object) => Promise<string>}
  */
 export function createPromptContextBuilder({
-  memory = null, persona = null, paths = null, timeZone = 'Asia/Shanghai', variables = null,
+  memory = null, persona = null, paths = null, timeZone = 'Asia/Shanghai', variables = null, self = null,
 } = {}) {
   async function buildContext({
     sceneKey = '', query = '', recentContext = [], currentPerson = null, owner = false,
@@ -40,6 +40,12 @@ export function createPromptContextBuilder({
           const label = ruleKind === 'private' ? 'QQ 私聊规则' : 'QQ 群聊规则';
           blocks.push(`【${label}】\n${rule.slice(0, ruleMaxChars)}`);
         }
+      }
+      if (self?.composeBlock) {
+        try {
+          const b = await self.composeBlock({ sceneKey, owner: owner === true });
+          if (b && String(b).trim()) blocks.push(String(b).trim());
+        } catch { /* 自我块失败不影响其余上下文 */ }
       }
     }
     if (includeGrowth && persona?.composeGrowth) {

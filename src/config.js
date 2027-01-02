@@ -15,6 +15,7 @@ import { deepMerge } from './util.js';
 import { MEMORY_DEFAULTS } from './memory/defaults.js';
 import { PERSONA_DEFAULTS } from './persona/defaults.js';
 import { DIARY_DEFAULTS } from './diary/defaults.js';
+import { SELF_DEFAULTS } from './self/defaults.js';
 import { OPINION_DEFAULTS } from './opinions/defaults.js';
 import { QZONE_DEFAULTS } from './integrations/qzone/defaults.js';
 import { QQ_DEFAULTS } from './integrations/qq/defaults.js';
@@ -42,6 +43,7 @@ export const DEFAULTS = Object.freeze({
   memory: MEMORY_DEFAULTS,
   persona: PERSONA_DEFAULTS,
   diary: DIARY_DEFAULTS,
+  self: SELF_DEFAULTS,
   opinionBox: OPINION_DEFAULTS,
   qzone: QZONE_SAFE_DEFAULTS,
   snowluma: SNOWLUMA_DEFAULTS,
@@ -58,6 +60,7 @@ const MODULE_DEFAULTS = [
   ['memory', MEMORY_DEFAULTS],
   ['persona', PERSONA_DEFAULTS],
   ['diary', DIARY_DEFAULTS],
+  ['self', SELF_DEFAULTS],
   ['opinionBox', OPINION_DEFAULTS],
   ['qzone', QZONE_SAFE_DEFAULTS],
   ['snowluma', SNOWLUMA_DEFAULTS],
