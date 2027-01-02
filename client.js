@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'wc-btn sm danger', disabled: !!busy, onClick: () => void act('/bili/attacks', { action: 'reject', seq: it.seq }, '驳回') }, '驳回')) : null)));
     }
 
-    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers', stickerDebug: 'whale-core-sticker-debug', growth: 'whale-core-growth' };
+    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers', growth: 'whale-core-growth' };
     const MEM_BANK_LABELS = { daily: '日常库', permanent: '永久库' };
     const MEM_KIND_LABELS = { fact: '事实', episode: '往事', promise: '约定', lexicon: '黑话', anchor: '里程碑' };
     const MEM_STATUS_LABELS = {
@@ -1587,6 +1587,9 @@ window.__ModuleLoader__.load({
 .wcs-kw { display:inline-flex; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); font-size:11px; line-height:1.6; }
 .wcs-meta { font-size:11.5px; color:var(--dsw-alias-label-secondary); }
 .wcs-actions { display:flex; gap:6px; margin-top:2px; }
+.wcs-advanced { display:flex; flex-direction:column; gap:12px; padding:14px 16px; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-2); }
+.wcs-advanced-head { display:flex; flex-direction:column; gap:2px; }
+.wcs-advanced-head b { font-size:14px; }
 .wcs-modal-backdrop { position:fixed; inset:0; z-index:3000; background:rgba(0,0,0,.48); display:flex; align-items:flex-start; justify-content:center; padding:44px 16px; overflow:auto; }
 .wcs-modal { width:min(660px, 100%); display:flex; flex-direction:column; gap:11px; padding:18px 20px; border-radius:14px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); box-shadow:0 14px 48px rgba(0,0,0,.35); }
 .wcs-modal h2 { margin:0; font-size:17px; font-weight:650; }
@@ -1716,6 +1719,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('');
       const [editing, setEditing] = useState(null);
       const [adding, setAdding] = useState(false);
+      const [advancedOpen, setAdvancedOpen] = useState(false);
       const reqRef = useRef(0);
       const filtersRef = useRef({});
       filtersRef.current = { appliedQuery, emotionFilter, sourceFilter };
@@ -1798,7 +1802,7 @@ window.__ModuleLoader__.load({
       const emoLabel = (k) => { const hit = emotions.find((x) => x.key === k); return hit ? hit.label : String(k || ''); };
 
       return h('div', { className: 'wcp-page', 'aria-busy': loading ? 'true' : 'false' },
-        h('style', null, PANEL_CSS + STICKERS_CSS),
+        h('style', null, PANEL_CSS + STICKERS_CSS + STICKER_DEBUG_CSS),
         h('div', { className: 'wcp-wrap' },
           h(PanelHead, {
             title: '小汐表情包库', refreshing: loading,
@@ -1840,9 +1844,15 @@ window.__ModuleLoader__.load({
               h('option', { value: 'local' }, '本地表情'),
               h('option', { value: 'qq' }, 'QQ 收藏')),
             h('button', { type: 'button', className: 'wcp-btn', disabled: !!busy, onClick: () => { void doSync(); } }, busy === 'sync' ? '同步中…' : '同步 QQ 收藏'),
-            h('button', { type: 'button', className: 'wcp-btn primary', onClick: () => { setAdding(true); setEditing(null); } }, '＋ 增添表情')),
+            h('button', { type: 'button', className: 'wcp-btn primary', onClick: () => { setAdding(true); setEditing(null); } }, '＋ 增添表情'),
+            h('button', { type: 'button', className: 'wcp-btn', 'aria-expanded': advancedOpen, onClick: () => setAdvancedOpen((v) => !v) }, advancedOpen ? '收起高级设置' : '高级设置')),
           notice ? h('div', { className: 'wcp-notice ok', role: 'status' }, notice) : null,
           error && items.length > 0 ? h('div', { className: 'wcp-notice err', role: 'alert' }, `操作失败：${error}`) : null,
+          advancedOpen ? h('div', { className: 'wcs-advanced' },
+            h('div', { className: 'wcs-advanced-head' },
+              h('b', null, '高级设置 · 表情匹配调试'),
+              h('span', { className: 'wcs-meta' }, '调试用：查看每次匹配的哈希值、bge 语义分与各分项，重建语义索引，查看/调整各会话的表情节奏策略。普通使用不需要动这里。')),
+            h(StickerDebugPanel)) : null,
           loading && items.length === 0 ? h(PanelState, null, '正在加载表情包…')
             : error && items.length === 0 ? h(PanelState, { error: true, onRetry: () => { void load(false); } }, `加载表情包失败：${error}`)
               : items.length === 0 ? h(PanelState, null, (appliedQuery || emotionFilter || sourceFilter) ? '没有符合筛选条件的表情。' : '表情库还是空的，点「增添表情」或「同步 QQ 收藏」吧。')
@@ -1902,7 +1912,7 @@ window.__ModuleLoader__.load({
 .wsd-pacing th { color:var(--dsw-alias-label-secondary); font-weight:600; white-space:nowrap; }
 `;
 
-    function StickerDebugPage() {
+    function StickerDebugPanel() {
       const [text, setText] = useState('');
       const [mode, setMode] = useState('incoming');
       const [maxN, setMaxN] = useState(8);
@@ -1967,15 +1977,7 @@ window.__ModuleLoader__.load({
       const emoText = (arr) => (arr && arr.length ? arr.map((h) => `${h.label || h.key}${h.weight !== undefined ? ' ' + h.weight : ''}`).join(' / ') : '无');
       const numOr = (v) => (v === null || v === undefined ? '—' : String(v));
 
-      return h('div', { className: 'wcp-page', 'aria-busy': loading ? 'true' : 'false' },
-        h('style', null, PANEL_CSS + STICKERS_CSS + STICKER_DEBUG_CSS),
-        h('div', { className: 'wcp-wrap' },
-          h(PanelHead, {
-            title: '小汐表情调试', refreshing: loading,
-            subtitle: '看每次表情匹配的哈希值、bge 语义分与各分项，对比直配/语义，调会话表情策略。',
-            onRefresh: () => { void fetchDebug(); },
-          }),
-          h('div', { className: 'wsd-stack' },
+      return h('div', { className: 'wsd-stack', 'aria-busy': loading ? 'true' : 'false' },
             notice ? h('div', { className: 'wcp-notice ok', role: 'status' }, notice) : null,
             error ? h('div', { className: 'wcp-notice err', role: 'alert' }, `出错：${error}`) : null,
             h('div', { className: 'wsd-card' },
@@ -2068,7 +2070,7 @@ window.__ModuleLoader__.load({
                       h('td', null, c.lastAutoShadow
                         ? `${c.lastAutoShadow.ref || c.lastAutoShadow.stickerId || '—'} · 语义 ${numOr(c.lastAutoShadow.semanticScore)} · 分 ${numOr(c.lastAutoShadow.score)} · ${c.lastAutoShadow.sent ? '已发' : (c.lastAutoShadow.result === 'shadow' ? '仅记录' : (c.lastAutoShadow.wouldSend ? '会发' : '不发'))} · 「${c.lastAutoShadow.replyText || ''}」`
                         : '—'))))))) : null
-          )));
+      );
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -3005,7 +3007,6 @@ window.__ModuleLoader__.load({
         { id: PANEL_IDS.billing, label: '小汐计费器', order: 45, Icon: BillingIcon, Page: BillingPage, Count: BillingCount },
         { id: PANEL_IDS.reports, label: '小汐报备', order: 46, Icon: ReportsIcon, Page: ReportsPage, Count: ReportsCount },
         { id: PANEL_IDS.stickers, label: '小汐表情包库', order: 47, Icon: StickersIcon, Page: StickersPage, Count: StickersCount },
-        { id: PANEL_IDS.stickerDebug, label: '小汐表情调试', order: 47.5, Icon: StickersIcon, Page: StickerDebugPage },
         { id: PANEL_IDS.growth, label: '小汐成长', order: 48, Icon: GrowthIcon, Page: GrowthPage, Count: GrowthCount },
       ];
       for (const p of panels) {
