@@ -17,7 +17,7 @@ import {
   parseCardAttachment, parseCardFromText, hasCardPayload, cardSummariesFromAttachments, cardAttachmentSummary,
 } from './cards.js';
 import { createQqBilling } from './billing.js';
-import { normalizeEmotionKey, buildStickerMatchHint } from '../stickers/semantics.js';
+import { normalizeEmotionKey, buildStickerMatchHint, isSeriousText, inferReplyTone } from '../stickers/semantics.js';
 import {
   createImageViewRegistry, deriveImageSha256, deriveImageId, sanitizeImageCaption, buildImageMemoryRecords,
 } from './image-memory.js';
@@ -1667,6 +1667,10 @@ export function createQqModule({
     markDirty();
     const allOk = !failure && results.length === tokens.length && results.every((r) => r.outcome === 'ok');
     if (allOk) {
+      try { await maybeAutoFollowSticker(scene, texts.join('\n')); }
+      catch (e) { logWarn(`自动补图失败（忽略）：${e?.message || e}`); }
+    }
+    if (allOk) {
       return { ok: true, outcome: 'ok', messageIds, messageId: messageIds[0] || '', results, messages: texts.length };
     }
     const out = {
@@ -2349,7 +2353,11 @@ export function createQqModule({
       }
       let entries;
       const query = String(a.query ?? '').trim();
-      if (query) entries = stickers.searchByText(query, { max: count });
+      if (query) {
+        entries = typeof stickers.searchByTextAsync === 'function'
+          ? await stickers.searchByTextAsync(query, { max: count, mode: 'reply' })
+          : stickers.searchByText(query, { max: count });
+      }
       else entries = stickers.list({ enabledOnly: true }).slice(0, count);
       const all = stickers.list({});
       return { ok: true, items: entries.map(publicSticker), count: entries.length, total: all.length, maxListCount: maxList, ...(sync ? { sync } : {}) };
@@ -2362,8 +2370,7 @@ export function createQqModule({
     if (!toolAllowed('qq_send_sticker')) return toolDisabled('qq_send_sticker');
     const gate = mediaGate(sceneKey);
     if (!gate.ok) return gate;
-    const purposeDenyResult = purposeTurnTextOnly(gate.scene.sceneKey);
-    if (purposeDenyResult) return purposeDenyResult;
+    // D：主动联系回合允许配一张表情（语音/拍一拍仍然只允许纯文本）；off 只停掉提示与自动补图，不禁止手动调用。
     const billGate = await guardChat(gate.scene.sceneKey);
     if (!billGate.allowed) return billingDenied(billGate, '本会话已达到限额，已停止发送；不要重试，可以正常收尾。');
     if (!stickerServiceReady()) return { ok: false, code: 'stickers_unavailable', error: '表情包服务未注入或未启用' };
@@ -2398,8 +2405,11 @@ export function createQqModule({
       content: `[表情] ${String(desc).slice(0, 120)}`,
       payload: { stickerId: entry.id, no: entry.no ?? null, md5: entry.md5 || null, replyToMessageId: replyTo, atUserId },
     });
-    if (result.ok && !result.dryRun && typeof stickers.recordUse === 'function') {
-      try { stickers.recordUse(entry.id); } catch {}
+    if (result.ok && !result.dryRun) {
+      try {
+        if (typeof stickers.recordUse === 'function') stickers.recordUse(entry.id);
+        recordStickerSent(gate.scene.sceneKey, clock());
+      } catch {}
     }
     return { ...result, sticker: publicSticker(entry) };
   }
@@ -3032,6 +3042,172 @@ export function createQqModule({
     return { ok: false, code: 'send_failed', error: '语音发送端口没有返回结果', sent: false };
   }
 
+  // ── 表情节奏 / 策略（B）─────────────────────────────────────────────────────
+  const STICKER_POLICIES = ['off', 'optional', 'encourage', 'required'];
+
+  function stickerPolicyOf(sceneKey) {
+    const conv = state.conversations[String(sceneKey || '')];
+    const ov = String(conv?.stickerPolicy || '').trim();
+    if (STICKER_POLICIES.includes(ov)) return ov;
+    const def = String(cfg.sticker?.policy || 'encourage');
+    return STICKER_POLICIES.includes(def) ? def : 'encourage';
+  }
+
+  function ensureStickerPace(conv) {
+    if (!conv) return null;
+    if (!isPlainObject(conv.stickerPace)) conv.stickerPace = { lastStickerAt: 0, misses: 0, lastPromptAt: 0, lastAutoShadow: null };
+    const p = conv.stickerPace;
+    for (const k of ['lastStickerAt', 'misses', 'lastPromptAt']) {
+      if (!Number.isFinite(Number(p[k]))) p[k] = 0;
+    }
+    if (p.lastAutoShadow === undefined) p.lastAutoShadow = null;
+    return p;
+  }
+
+  function recordStickerSent(sceneKey, at) {
+    const conv = state.conversations[String(sceneKey || '')];
+    if (!conv) return;
+    const p = ensureStickerPace(conv);
+    p.lastStickerAt = Number(at) || clock();
+    p.misses = 0;
+    markDirty();
+  }
+
+  function buildStickerDirective({ policy, misses, serious, remindAfter }) {
+    if (policy === 'off') return '';
+    if (serious) return '';
+    if (policy === 'required') {
+      return '【表情节奏 · 本轮请配一张】这不是严肃话题：回复时请单独发一张表情包——先发文字，再用 qq_send_sticker 单独发一张（不能附带文字）；没有合适候选就先用 qq_list_stickers 按你准备回复的语气搜一张。';
+    }
+    if (policy === 'encourage' && Number(misses) >= Number(remindAfter)) {
+      return `【表情节奏 · 该配一张了】已经连续 ${Number(misses)} 轮没发表情包了：本轮请配一张（先发文字，再用 qq_send_sticker 单独发；轻闲聊默认配一张，严肃/难过除外）。`;
+    }
+    return '';
+  }
+
+  /**
+   * 每次回应回合建提示时调一次：根据「上一轮之后有没有发过表情」更新连续未发计数。
+   * 返回本轮该用的 policy / misses / serious / 顶部强提醒文案。
+   */
+  function evalStickerPace(sceneKey, incomingText) {
+    const conv = state.conversations[sceneKey];
+    const p = ensureStickerPace(conv);
+    const t = clock();
+    if (p.lastPromptAt > 0) {
+      if (p.lastStickerAt > p.lastPromptAt) p.misses = 0;
+      else p.misses = Math.min(99, (Number(p.misses) || 0) + 1);
+    }
+    p.lastPromptAt = t;
+    const serious = isSeriousText(incomingText);
+    const policy = stickerPolicyOf(sceneKey);
+    const remindAfter = Math.max(1, Number(cfg.sticker?.remindAfterMisses) || 2);
+    const directive = buildStickerDirective({ policy, misses: p.misses, serious, remindAfter });
+    markDirty();
+    return {
+      policy, misses: p.misses, serious, remindAfter, directive,
+      lastStickerAt: p.lastStickerAt || 0, lastPromptAt: t,
+    };
+  }
+
+  /** 给侧栏调试用：某个会话或全部会话的节奏/策略状态。 */
+  function getStickerPacing(sceneKey = '') {
+    const view = (key, conv) => {
+      const p = ensureStickerPace(conv) || {};
+      return {
+        sceneKey: key,
+        name: conv?.name || '',
+        kind: conv?.kind || '',
+        policy: STICKER_POLICIES.includes(String(conv?.stickerPolicy || '')) ? String(conv.stickerPolicy) : '',
+        effectivePolicy: stickerPolicyOf(key),
+        misses: Number(p.misses) || 0,
+        lastStickerAt: Number(p.lastStickerAt) || 0,
+        lastPromptAt: Number(p.lastPromptAt) || 0,
+        lastAutoShadow: p.lastAutoShadow || null,
+      };
+    };
+    if (sceneKey) {
+      const conv = state.conversations[String(sceneKey)];
+      return conv ? view(String(sceneKey), conv) : null;
+    }
+    return {
+      defaultPolicy: STICKER_POLICIES.includes(String(cfg.sticker?.policy || '')) ? String(cfg.sticker.policy) : 'encourage',
+      remindAfterMisses: Math.max(1, Number(cfg.sticker?.remindAfterMisses) || 2),
+      autoFollowMode: ['off', 'shadow', 'on'].includes(String(cfg.sticker?.autoFollowMode || '')) ? String(cfg.sticker.autoFollowMode) : 'shadow',
+      conversations: Object.entries(state.conversations || {}).map(([k, c]) => view(k, c))
+        .sort((a, b) => (b.lastPromptAt || 0) - (a.lastPromptAt || 0)),
+    };
+  }
+
+  /** 设置会话级覆盖：policy 传 '' 表示跟随全局默认。 */
+  function setStickerPolicy(sceneKey, policy) {
+    const key = String(sceneKey || '').trim();
+    const conv = state.conversations[key];
+    if (!conv) return { ok: false, error: 'scene_not_found' };
+    const p = String(policy ?? '').trim();
+    if (p !== '' && !STICKER_POLICIES.includes(p)) return { ok: false, error: 'invalid_policy' };
+    if (p === '') delete conv.stickerPolicy; else conv.stickerPolicy = p;
+    markDirty();
+    return { ok: true, pacing: getStickerPacing(key) };
+  }
+
+  /**
+   * 自动补图（B，可选）：文字发完后用小汐自己的回复文本做 reply 模式匹配。
+   * - off：什么都不做；
+   * - shadow（默认）：只把「本来会发哪张」记到 conv.stickerPace.lastAutoShadow，不发送；
+   * - on：top1 是强匹配（语义分 ≥ strongSemantic）才自动跟发一张；严肃/本轮已发过表情则跳过。
+   */
+  async function maybeAutoFollowSticker(scene, replyText) {
+    const mode = ['off', 'shadow', 'on'].includes(String(cfg.sticker?.autoFollowMode || ''))
+      ? String(cfg.sticker.autoFollowMode) : 'shadow';
+    if (mode === 'off') return;
+    if (!stickers || typeof stickers.searchByTextAsync !== 'function') return;
+    const sceneKey = scene.sceneKey;
+    const conv = state.conversations[sceneKey];
+    if (!conv) return;
+    if (stickerPolicyOf(sceneKey) === 'off') return;
+    const p = ensureStickerPace(conv);
+    // 本轮（最近一次 prompt 之后）已经发过表情，不再自动补
+    if (p.lastStickerAt && p.lastPromptAt && p.lastStickerAt >= p.lastPromptAt) return;
+    const turnTag = `${Number(conv.lastInboundAt) || 0}:${Number(p.lastPromptAt) || 0}`;
+    if (p.lastAutoShadow && p.lastAutoShadow.turnTag === turnTag) return;
+    const text = String(replyText || '').replace(/\s+/g, ' ').trim().slice(-300);
+    if (!text) return;
+    if (isSeriousText(text)) return;
+    let top = null;
+    try {
+      const list = await stickers.searchByTextAsync(text, { max: 3, mode: 'reply' });
+      top = Array.isArray(list) && list.length ? list[0] : null;
+    } catch (e) {
+      logWarn(`自动补图匹配失败（忽略）：${e?.message || e}`);
+      return;
+    }
+    if (!top) return;
+    const rec = {
+      at: clock(), turnTag,
+      replyText: text.slice(0, 140),
+      stickerId: top.id, no: top.no ?? null, ref: top.ref || (top.no ? `#${String(top.no).padStart(2, '0')}` : ''),
+      desc: top.desc || '', content: String(top.content || '').slice(0, 120),
+      score: top.score ?? null, semanticScore: top.semanticScore ?? null, semanticRaw: top.semanticRaw ?? null,
+      contentScore: top.contentScore ?? null, emotionScore: top.emotionScore ?? null, keywordScore: top.keywordScore ?? null,
+      strong: top.strong === true, wouldSend: mode === 'on' && top.strong === true, sent: false, result: mode === 'shadow' ? 'shadow' : 'skipped',
+    };
+    if (mode === 'shadow') {
+      p.lastAutoShadow = rec;
+      markDirty();
+      logInfo(`[sticker][shadow] 自动补图候选 ${rec.ref || rec.stickerId} 语义=${rec.semanticScore} 分数=${rec.score} 会发=${rec.wouldSend} 文本="${text.slice(0, 40)}"`);
+      return;
+    }
+    if (top.strong !== true) return;
+    let res = null;
+    try { res = await toolSendSticker({ stickerId: top.ref || top.id }, sceneKey); } catch (e) { res = { ok: false, error: String(e?.message || e) }; }
+    rec.sent = !!(res && res.ok);
+    rec.result = res && res.ok ? 'sent' : String(res?.error || res?.code || 'failed').slice(0, 120);
+    rec.messageId = res?.messageId || '';
+    p.lastAutoShadow = rec;
+    markDirty();
+    logInfo(`[sticker][auto] 自动补图 ${rec.ref || rec.stickerId} 语义=${rec.semanticScore} 结果=${rec.result}`);
+  }
+
   // ── 唤醒执行 ────────────────────────────────────────────────────────────────
   function resolveWakeFn() {
     if (typeof wake === 'function') return wake;
@@ -3113,10 +3289,11 @@ export function createQqModule({
       }
     }
 
-    // 当前语境的表情匹配提示：从本批对方消息文本里找本地表情索引的贴合候选，注入【表情匹配】。
+    // 当前语境的表情匹配提示（v2）：bge 语义 + 回复语气映射；同时计算表情节奏（连续未发计数 / policy）。
     // 只做提示，不自动发送；没有命中/表情服务不可用时安静跳过，不影响唤醒。
     let stickerHint = '';
-    if (stickers && typeof stickers.searchByText === 'function') {
+    let stickerDirective = '';
+    if (stickers) {
       try {
         const incomingText = shown
           .filter((e) => e && e.role !== 'self' && e.isSelf !== true)
@@ -3125,15 +3302,25 @@ export function createQqModule({
           .filter(Boolean)
           .join('\n')
           .slice(-500);
-        if (incomingText) {
-          const rawRanked = stickers.searchByText(incomingText, { max: 5 });
+        const pace = evalStickerPace(sceneKey, incomingText);
+        stickerDirective = pace.directive || '';
+        if (pace.policy !== 'off' && incomingText) {
+          const rawRanked = typeof stickers.searchByTextAsync === 'function'
+            ? await stickers.searchByTextAsync(incomingText, { max: 5, mode: 'incoming' })
+            : (typeof stickers.searchByText === 'function' ? stickers.searchByText(incomingText, { max: 5 }) : []);
           const ranked = (Array.isArray(rawRanked) ? rawRanked : [])
             .filter((x) => x && x.no !== undefined && x.no !== null && x.no !== '' && Number.isFinite(Number(x.no)))
             .slice(0, 3);
           if (ranked.length) {
             const strongCfg = Number(stickers.config?.match?.strongScore);
+            let toneLabels = [];
+            try {
+              const emoTable = stickers.config?.emotions;
+              toneLabels = inferReplyTone(incomingText, Array.isArray(emoTable) && emoTable.length ? emoTable : undefined).toneLabels;
+            } catch {}
             stickerHint = buildStickerMatchHint(ranked, {
               max: 2, strongScore: Number.isFinite(strongCfg) ? strongCfg : 0.55,
+              policy: pace.policy, serious: pace.serious, toneLabels,
             });
           }
         }
@@ -3164,6 +3351,7 @@ export function createQqModule({
     const prompt = buildWakePrompt({
       cfg, sceneKey, kind: conv.kind, peer, messages: shown, totalUnread: snapshot.length,
       foldedCount, contextText, stickerHint, voiceHint, lastClose: conv.lastClose || null, previousMessages, nowMs: tNow, continuation,
+      stickerDirective, stickerPolicy: stickerPolicyOf(sceneKey),
     });
     const unreadIds = snapshot.map((e) => e.messageId).filter(Boolean).map(String);
     const meta = {
@@ -4319,6 +4507,9 @@ export function createQqModule({
     syncStickersFromQq: (opts = {}) => syncStickersFromQq(opts || {}),
     /** 管理面板用：删除 QQ 来源表情时先从 QQ 收藏夹删除。 */
     adminDeleteSticker,
+    /** 表情节奏/策略：侧栏调试与手动设会话级覆盖。 */
+    getStickerPacing: (sceneKey = '') => getStickerPacing(sceneKey),
+    setStickerPolicy: (sceneKey, policy) => setStickerPolicy(sceneKey, policy),
     /** 手动立即唤醒某个会话（主要用于测试/集成调试）。 */
     wakeNow: (sceneKey, reason = 'manual') => runWake(sceneKey, reason),
     /** 统一主动联系（目的机制）：资格快照 / 白名单私聊唤醒 / 发送回执监听。 */

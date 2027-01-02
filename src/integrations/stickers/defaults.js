@@ -2,7 +2,7 @@
 //
 // 说明：
 // - emotions / emotionNeighbors 可在设置里整体替换，语义层会按新词表工作。
-import { STICKER_EMOTIONS, EMOTION_NEIGHBORS } from './semantics.js';
+import { STICKER_EMOTIONS, EMOTION_NEIGHBORS, DEFAULT_DIRECT_STOPWORDS } from './semantics.js';
 
 export { STICKER_EMOTIONS };
 
@@ -32,8 +32,24 @@ export const STICKERS_DEFAULTS = Object.freeze({
     minScore: 0.34,
     strongScore: 0.55,
     searchMax: 5,
+    // v2：强匹配只看语义分/contentScore，直配不再算强
+    strongSemantic: 0.75,
+    strongContent: 0.5,
+    // bge 余弦 → 语义分校准区间：cos ≤ semFloor 记 0，cos ≥ semCeil 记 1
+    semFloor: 0.35,
+    semCeil: 0.55,
+    // 有真语义向量时的融合权重；无向量时退回 情绪.46 / 哈希.38 / 关键词.16
+    weights: Object.freeze({ semantic: 0.55, emotion: 0.22, hash: 0.13, keyword: 0.1 }),
+    directStopwords: DEFAULT_DIRECT_STOPWORDS,
   }),
   // searchByText 的字面直配加权：命中关键词/标签/描述/情绪标签时保底分数与加分
   searchDirectFloor: 0.55,
   searchDirectBoost: 0.08,
+  // bge 语义向量索引（复用 memory.vector 的本地嵌入服务，默认开启）
+  semantic: Object.freeze({
+    enabled: true,
+    indexPath: 'state/stickers-semantic.json',
+    tickSeconds: 30,
+    batchSize: 16,
+  }),
 });

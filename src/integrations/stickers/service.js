@@ -16,7 +16,18 @@ import {
   ensureStickerIndex,
   rankStickers,
   detectEmotions,
+  stickerSearchText,
+  stickerVector,
+  encodeText,
+  dot,
+  tokenize,
+  inferReplyTone,
+  emotionSimilarity,
+  keywordSimilarity,
+  isSeriousText,
+  fnv1a,
 } from './semantics.js';
+import { createStickerVectorIndex, vectorDigest } from './vector-index.js';
 
 const DEFAULT_STAMP = () => new Date().toISOString();
 
@@ -89,6 +100,36 @@ function resolveConfig(config) {
     ...STICKERS_DEFAULTS.match,
     ...(isPlainObject(merged.match) ? merged.match : {}),
   };
+  const m = merged.match;
+  const numOr = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
+  m.topK = Math.max(1, Math.min(20, Math.trunc(numOr(m.topK, STICKERS_DEFAULTS.match.topK))));
+  m.minScore = numOr(m.minScore, STICKERS_DEFAULTS.match.minScore);
+  m.strongScore = numOr(m.strongScore, STICKERS_DEFAULTS.match.strongScore);
+  m.searchMax = Math.max(1, Math.min(50, Math.trunc(numOr(m.searchMax, STICKERS_DEFAULTS.match.searchMax))));
+  m.strongSemantic = numOr(m.strongSemantic, STICKERS_DEFAULTS.match.strongSemantic);
+  m.strongContent = numOr(m.strongContent, STICKERS_DEFAULTS.match.strongContent);
+  m.semFloor = numOr(m.semFloor, STICKERS_DEFAULTS.match.semFloor);
+  m.semCeil = Math.max(m.semFloor + 0.01, numOr(m.semCeil, STICKERS_DEFAULTS.match.semCeil));
+  const wRaw = isPlainObject(m.weights) ? m.weights : {};
+  const wDef = STICKERS_DEFAULTS.match.weights;
+  m.weights = {
+    semantic: Math.max(0, numOr(wRaw.semantic, wDef.semantic)),
+    emotion: Math.max(0, numOr(wRaw.emotion, wDef.emotion)),
+    hash: Math.max(0, numOr(wRaw.hash, wDef.hash)),
+    keyword: Math.max(0, numOr(wRaw.keyword, wDef.keyword)),
+  };
+  const wSum = m.weights.semantic + m.weights.emotion + m.weights.hash + m.weights.keyword;
+  if (!(wSum > 0)) m.weights = { ...wDef };
+  m.directStopwords = (Array.isArray(m.directStopwords) ? m.directStopwords : STICKERS_DEFAULTS.match.directStopwords)
+    .map((x) => String(x ?? '').trim().toLowerCase()).filter(Boolean);
+  merged.semantic = {
+    ...STICKERS_DEFAULTS.semantic,
+    ...(isPlainObject(merged.semantic) ? merged.semantic : {}),
+  };
+  merged.semantic.enabled = merged.semantic.enabled !== false;
+  merged.semantic.indexPath = String(merged.semantic.indexPath || 'state/stickers-semantic.json').trim() || 'state/stickers-semantic.json';
+  merged.semantic.tickSeconds = Math.max(5, Math.trunc(numOr(merged.semantic.tickSeconds, 30)));
+  merged.semantic.batchSize = Math.max(1, Math.min(128, Math.trunc(numOr(merged.semantic.batchSize, 16))));
   return merged;
 }
 
@@ -323,7 +364,7 @@ function dedupeById(list, log) {
   return out;
 }
 
-export function createStickerService({ config = {}, dataDir, logger = null, now = () => Date.now() } = {}) {
+export function createStickerService({ config = {}, dataDir, logger = null, now = () => Date.now(), embedder = null } = {}) {
   const cfg = resolveConfig(config);
   const log = makeLogger(logger);
   const nowMs = () => {
@@ -333,6 +374,16 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
   const nowIso = () => new Date(nowMs()).toISOString();
   const baseDir = path.resolve(String(dataDir || process.cwd()));
   const catalogPath = path.resolve(baseDir, cfg.catalogFile);
+  const vecCfg = isPlainObject(config?.memory?.vector) ? config.memory.vector : {};
+  const queryPrefix = vecCfg.queryInstruction === false ? '' : String(vecCfg.queryInstructionPrefix || '');
+  const semantic = createStickerVectorIndex({
+    embedder, dataDir: baseDir, indexPath: cfg.semantic.indexPath, enabled: cfg.semantic.enabled,
+    batchSize: cfg.semantic.batchSize, logger: { info: (...a) => log('info', ...a), warn: (...a) => log('warn', ...a) },
+    now: nowMs, queryPrefix,
+  });
+  let semanticTimer = null;
+  let semanticKickTimer = null;
+  let semanticKickBusy = false;
 
   let entries = [];
   let corruptRecovered = false;
@@ -349,6 +400,7 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
   function writeAndCommit(next) {
     persist(next);
     entries = next;
+    try { semanticKick(); } catch {}
   }
 
   function recoverCorrupt(text, error) {
@@ -402,6 +454,7 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
     if (loaded.changed) {
       try { persist(); } catch (error) { log('warn', `回写规范化表情目录失败：${error?.message || error}`); }
     }
+    try { semanticKick(); } catch {}
     return entries.length;
   }
 
@@ -645,6 +698,276 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
     return candidates.slice(0, limit);
   }
 
+  // ── v2：语义（bge 向量）+ 哈希编码 + 回复语气情绪 + 关键词 的融合打分 ─────
+  function normalizeMode(mode) {
+    return String(mode || '').toLowerCase() === 'reply' ? 'reply' : 'incoming';
+  }
+
+  function buildQueryProfile(rawText, mode) {
+    if (mode === 'reply') {
+      const hits = detectEmotions(rawText, cfg.emotions);
+      const toneHits = hits.map((h) => ({ key: h.key, label: h.label, weight: h.weight }));
+      const userEmotions = hits.map((h) => ({ key: h.key, label: h.label, weight: Math.round(Number(h.weight || 0) * 1000) / 1000, words: h.words || [] }));
+      return { userEmotions, toneHits, toneKeys: toneHits.map((h) => h.key), toneLabels: toneHits.map((h) => h.label) };
+    }
+    return inferReplyTone(rawText, cfg.emotions);
+  }
+
+  /** v2 字面直配：只用具体词（去掉泛词停用词），情绪命中不再算直配。 */
+  function directMatchDetail(entry, lowered, stop) {
+    if (!lowered) return { hit: false, term: '', kind: '' };
+    const okTerm = (x) => {
+      const t = String(x ?? '').trim().toLowerCase();
+      return t.length >= 2 && !stop.has(t);
+    };
+    for (const kind of ['keywords', 'tags']) {
+      for (const raw of (entry[kind] || [])) {
+        if (!okTerm(raw)) continue;
+        const t = String(raw).trim().toLowerCase();
+        if (lowered.includes(t)) return { hit: true, term: t, kind };
+      }
+    }
+    const ids = [entry.id, entry.resId, entry.md5].filter((x) => x && String(x).length >= 4);
+    for (const idv of ids) {
+      const t = String(idv).toLowerCase();
+      if (lowered.includes(t)) return { hit: true, term: String(idv), kind: 'id' };
+    }
+    if (entry.no) {
+      const refs = [`#${String(entry.no).padStart(2, '0')}`, `#${entry.no}`, `${entry.no}号`];
+      const hitRef = refs.find((r) => lowered.includes(r));
+      if (hitRef) return { hit: true, term: hitRef, kind: 'ref' };
+    }
+    const fields = [entry.desc, entry.description, entry.content, entry.localNote, entry.usage].filter(Boolean);
+    for (const field of fields) {
+      const f = String(field).trim().toLowerCase();
+      if (f.length >= 4 && !stop.has(f) && lowered.includes(f)) return { hit: true, term: f.slice(0, 40), kind: 'text' };
+      if (f.length > 12) {
+        const segs = f.split(/[\s,，。.!！?？;；、]+/).map((s) => s.trim()).filter((s) => s.length >= 4 && !stop.has(s));
+        const seg = segs.find((s) => lowered.includes(s));
+        if (seg) return { hit: true, term: seg.slice(0, 40), kind: 'text' };
+      }
+    }
+    return { hit: false, term: '', kind: '' };
+  }
+
+  function round3(v) { return Math.round(Number(v) * 1000) / 1000; }
+  function round4(v) { return Math.round(Number(v) * 10000) / 10000; }
+  function hex8(n) { return (Number(n) >>> 0).toString(16).padStart(8, '0'); }
+  function cosFull(a, b) {
+    let sum = 0; let na = 0; let nb = 0;
+    const n = Math.min(a.length, b.length);
+    for (let i = 0; i < n; i += 1) { sum += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+    const den = Math.sqrt(na) * Math.sqrt(nb);
+    return den > 0 ? sum / den : 0;
+  }
+
+  async function querySemanticVector(rawText) {
+    if (!cfg.semantic.enabled) return { vec: null, error: 'semantic_disabled' };
+    if (!embedder || semantic.size() === 0) return { vec: null, error: 'semantic_index_empty' };
+    try {
+      const v = await semantic.embedQuery(rawText);
+      if (!v || !v.length) return { vec: null, error: 'semantic_empty_vector' };
+      return { vec: v, error: null };
+    } catch (e) {
+      return { vec: null, error: String(e?.message || e).slice(0, 200) };
+    }
+  }
+
+  /**
+   * v2 打分核心：返回按最终分排序的全部候选（已在 minScore 以上或直配/语义够格的）。
+   * opts: { mode, semVec, nowMs }
+   */
+  function scoreV2(enabledEntries, rawText, { mode = 'incoming', semVec = null } = {}) {
+    const items = [];
+    if (!enabledEntries.length) return items;
+    const profile = buildQueryProfile(rawText, mode);
+    const lowered = rawText.toLowerCase();
+    const stop = new Set(cfg.match.directStopwords);
+    const w = cfg.match.weights;
+    const qHashVec = encodeText(`${rawText} ${profile.toneLabels.join(' ')}`);
+    const hasVec = !!(semVec && semVec.length);
+    const floor = cfg.match.semFloor;
+    const ceil = cfg.match.semCeil;
+    const tNow = nowMs();
+    for (const entry of enabledEntries) {
+      const hVec = stickerVector(entry, { emotions: cfg.emotions });
+      const contentScore = clamp01((dot(qHashVec, hVec) - 0.02) / 0.5);
+      const emoScore = emotionSimilarity(entry, profile.toneHits, { emotions: cfg.emotions, emotionNeighbors: cfg.emotionNeighbors });
+      const kwScore = keywordSimilarity(entry, lowered);
+      let semRaw = null; let semScore = null; let sv = null;
+      if (hasVec) {
+        sv = semantic.vecOf(entry.id);
+        if (sv && sv.v && sv.v.length === semVec.length) {
+          // 注意：semantics.cosine 固定按哈希编码的 128 维点积，bge 是 512 维，必须全维点积
+          semRaw = cosFull(semVec, sv.v);
+          semScore = clamp01((semRaw - floor) / (ceil - floor));
+        }
+      }
+      let score;
+      if (hasVec && semScore !== null) {
+        score = w.semantic * semScore + w.emotion * emoScore + w.hash * contentScore + w.keyword * kwScore;
+      } else {
+        score = 0.46 * emoScore + 0.38 * contentScore + 0.16 * kwScore;
+      }
+      score += Math.min(0.03, (Number(entry.useCount ?? entry.usageCount) || 0) * 0.01);
+      const sinceUsed = tNow - (Number(entry.lastUsedAt) || 0);
+      if (sinceUsed >= 0 && sinceUsed < 15 * 60 * 1000) score -= 0.08;
+      else if (sinceUsed >= 0 && sinceUsed < 60 * 60 * 1000) score -= 0.03;
+      score = clamp01(score);
+      const directDetail = directMatchDetail(entry, lowered, stop);
+      // 有 bge 语义时只看语义分；只有语义不可用（无向量）才退回 contentScore 判强
+      const strong = semScore !== null
+        ? semScore >= cfg.match.strongSemantic
+        : contentScore >= cfg.match.strongContent;
+      const include = score >= cfg.match.minScore || directDetail.hit || strong || (semScore !== null && semScore >= 0.5);
+      if (!include) continue;
+      const parts = [];
+      if (semScore !== null) parts.push(`语义 ${semScore.toFixed(2)}（cos ${semRaw.toFixed(3)}）`);
+      if (emoScore >= 0.5) parts.push(`情绪命中「${emotionLabel(entry.emotion, cfg.emotions)}」`);
+      if (contentScore >= 0.3) parts.push('哈希内容相近');
+      if (kwScore >= 0.5) parts.push('关键词命中');
+      if (directDetail.hit) parts.push(`字面直配「${directDetail.term}」`);
+      const textAll = stickerSearchText(entry, { emotions: cfg.emotions });
+      items.push({
+        ...cloneEntry(entry),
+        ref: entry.no ? `#${String(entry.no).padStart(2, '0')}` : '',
+        emotionLabel: emotionLabel(entry.emotion, cfg.emotions),
+        score: round3(score),
+        semanticScore: semScore === null ? null : round3(semScore),
+        semanticRaw: semRaw === null ? null : round4(semRaw),
+        contentScore: round3(contentScore),
+        hashContentScore: round3(contentScore),
+        emotionScore: round3(emoScore),
+        keywordScore: round3(kwScore),
+        direct: directDetail.hit,
+        directDetail,
+        strong: strong === true,
+        reason: [...new Set(parts)].join('·') || '综合相近',
+        hashKey: hex8(fnv1a(textAll)),
+        vectorDigest: sv && sv.v ? vectorDigest(sv.v) : '',
+        scoreMode: semScore === null ? 'hash_fallback' : 'semantic',
+      });
+    }
+    items.sort((a, b) => b.score - a.score
+      || (Number(b.semanticScore ?? -1) - Number(a.semanticScore ?? -1))
+      || (b.useCount || 0) - (a.useCount || 0)
+      || (a.no || 99999) - (b.no || 99999));
+    return items;
+  }
+
+  /**
+   * v2 异步检索（QQ 唤醒提示 / qq_list_stickers 用）。
+   * mode='incoming'：入参是对方消息，情绪经 REPLY_TONE_MAP 映射成小汐的回复语气；
+   * mode='reply'：入参是小汐准备回的文本，直接用文本自己的语气。
+   */
+  async function searchByTextAsync(text, { max, mode = 'incoming' } = {}) {
+    if (cfg.enabled === false) return [];
+    const rawText = String(text ?? '').trim();
+    if (!rawText) return [];
+    const enabledEntries = entries.filter((e) => e.enabled !== false);
+    if (!enabledEntries.length) return [];
+    const limit = Math.max(1, Math.min(50, Math.trunc(Number(max) || Number(cfg.match.searchMax) || 5)));
+    let semVec = null;
+    if (cfg.semantic.enabled && embedder && semantic.size() > 0) {
+      try { semVec = await semantic.embedQuery(rawText); } catch { semVec = null; }
+    }
+    const all = scoreV2(enabledEntries, rawText, { mode: normalizeMode(mode), semVec });
+    return all.slice(0, limit);
+  }
+
+  /** 侧栏调试：返回查询分析（哈希值/语义向量摘要/情绪）与全部候选分项。 */
+  async function debugMatch(text, { mode = 'incoming', max = 8 } = {}) {
+    const rawText = String(text ?? '').trim();
+    const m = normalizeMode(mode);
+    const limit = Math.max(1, Math.min(20, Math.trunc(Number(max) || 8)));
+    const enabledEntries = entries.filter((e) => e.enabled !== false);
+    const profile = rawText ? buildQueryProfile(rawText, m) : { userEmotions: [], toneHits: [], toneKeys: [], toneLabels: [] };
+    const qHashVec = encodeText(`${rawText} ${profile.toneLabels.join(' ')}`);
+    const sem = rawText ? await querySemanticVector(rawText) : { vec: null, error: null };
+    const all = rawText ? scoreV2(enabledEntries, rawText, { mode: m, semVec: sem.vec }) : [];
+    const w = cfg.match.weights;
+    return {
+      ok: true,
+      text: rawText,
+      mode: m,
+      analysis: rawText ? {
+        text: rawText,
+        tokens: tokenize(rawText).slice(0, 40),
+        hashKey: hex8(fnv1a(rawText)),
+        hashVectorDigest: vectorDigest(qHashVec),
+        hashVectorPreview: Array.from(qHashVec.slice(0, 12)).map((x) => round4(x)),
+        semanticVectorDigest: sem.vec ? vectorDigest(sem.vec) : '',
+        semanticVectorPreview: sem.vec ? Array.from(sem.vec.slice(0, 8)).map((x) => round4(x)) : [],
+        semanticDim: sem.vec ? sem.vec.length : 0,
+        semanticError: sem.error || null,
+        userEmotions: profile.userEmotions,
+        toneKeys: profile.toneKeys,
+        toneLabels: profile.toneLabels,
+        serious: isSeriousText(rawText),
+      } : null,
+      candidates: all.slice(0, limit).map((c, i) => ({ ...c, rank: i + 1, imageUrl: '' })),
+      totalCandidates: all.length,
+      config: {
+        match: {
+          minScore: cfg.match.minScore, strongSemantic: cfg.match.strongSemantic, strongContent: cfg.match.strongContent,
+          semFloor: cfg.match.semFloor, semCeil: cfg.match.semCeil, weights: w,
+          directStopwords: cfg.match.directStopwords, searchMax: cfg.match.searchMax,
+        },
+        formula: sem.vec
+          ? `最终分 = ${w.semantic}×语义分 + ${w.emotion}×情绪分 + ${w.hash}×哈希内容分 + ${w.keyword}×关键词分（+使用次数/冷却修正）`
+          : `无向量，退回旧权重：0.46×情绪分 + 0.38×哈希内容分 + 0.16×关键词分（+使用次数/冷却修正）`,
+        strongRule: `有语义向量时：语义分 ≥ ${cfg.match.strongSemantic} 才算强匹配；无语义向量退回时：contentScore(哈希内容分) ≥ ${cfg.match.strongContent} 才算强；字面直配只进候选、不算强`,
+        semanticScoreRule: `语义分 = clamp01((bge余弦 - ${cfg.match.semFloor}) / (${cfg.match.semCeil} - ${cfg.match.semFloor}))`,
+        legacyStrongScore: cfg.match.strongScore,
+        searchDirectFloor: cfg.searchDirectFloor, searchDirectBoost: cfg.searchDirectBoost,
+      },
+      semantic: getSemanticStatus(),
+    };
+  }
+
+  function semanticItems() {
+    return entries.filter((e) => e.enabled !== false).map((e) => ({ id: e.id, text: stickerSearchText(e, { emotions: cfg.emotions }) }));
+  }
+
+  async function refreshSemanticIndex({ force = false } = {}) {
+    if (!cfg.semantic.enabled || !embedder) return getSemanticStatus();
+    await semantic.ensureIndex(semanticItems(), { force });
+    return getSemanticStatus();
+  }
+
+  function getSemanticStatus() {
+    const st = semantic.status();
+    const total = entries.filter((e) => e.enabled !== false).length;
+    const indexed = entries.filter((e) => e.enabled !== false && semantic.vecOf(e.id)).length;
+    return { ...st, total, indexed, pending: Math.max(0, total - indexed), embedderConfigured: Boolean(embedder) };
+  }
+
+  function semanticKick() {
+    if (!cfg.semantic.enabled || !embedder) return;
+    if (semanticKickBusy) return;
+    if (semanticKickTimer) { try { clearTimeout(semanticKickTimer); } catch {} }
+    semanticKickTimer = setTimeout(() => {
+      semanticKickTimer = null;
+      semanticKickBusy = true;
+      refreshSemanticIndex().catch((e) => log('warn', `表情语义索引增量失败：${e?.message || e}`)).finally(() => { semanticKickBusy = false; });
+    }, 250);
+    try { semanticKickTimer.unref?.(); } catch {}
+  }
+
+  function startSemanticIndex() {
+    if (semanticTimer || !cfg.semantic.enabled || !embedder) return;
+    refreshSemanticIndex().catch((e) => log('warn', `表情语义索引首次构建失败：${e?.message || e}`));
+    semanticTimer = setInterval(() => {
+      refreshSemanticIndex().catch((e) => log('warn', `表情语义索引定时刷新失败：${e?.message || e}`));
+    }, cfg.semantic.tickSeconds * 1000);
+    try { semanticTimer.unref?.(); } catch {}
+  }
+
+  function stopSemanticIndex() {
+    if (semanticTimer) { try { clearInterval(semanticTimer); } catch {} semanticTimer = null; }
+    if (semanticKickTimer) { try { clearTimeout(semanticKickTimer); } catch {} semanticKickTimer = null; }
+  }
+
   function stats() {
     const byEmotion = {};
     let enabled = 0;
@@ -681,6 +1004,7 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
       maxCatalog: cfg.maxCatalog,
       corruptRecovered,
       lastBackupPath,
+      semantic: getSemanticStatus(),
     };
   }
 
@@ -924,6 +1248,12 @@ export function createStickerService({ config = {}, dataDir, logger = null, now 
     remove,
     recordUse,
     searchByText,
+    searchByTextAsync,
+    debugMatch,
+    refreshSemanticIndex,
+    getSemanticStatus,
+    startSemanticIndex,
+    stopSemanticIndex,
     stats,
     exportCatalog,
     importCatalog,

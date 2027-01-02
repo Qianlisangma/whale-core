@@ -116,6 +116,12 @@ export const QQ_DEFAULTS = deepFreeze({
     maxListCount: 48,
     syncTtlMs: 60000,
     syncThrottleMs: 10000,
+    // 表情包发送策略：off=不提示/不补图；optional=只给候选；encourage(默认)=默认鼓励+连续未发强提醒；required=每轮非严肃话题都要求配一张
+    policy: 'encourage',
+    // 连续多少轮没发表情后开始强提醒（encourage 生效）
+    remindAfterMisses: 2,
+    // 自动补图：off=关闭；shadow=只记录本来会发哪张（默认，不发送）；on=按小汐自己的回复文本匹配到强候选就自动跟一张
+    autoFollowMode: 'shadow',
     collect: {
       enabled: true,
       maxPerMinute: 2,
@@ -370,6 +376,11 @@ export function normalizeQqConfig(raw = {}) {
     maxListCount: clampInt(sticker.maxListCount, 1, 100, QQ_DEFAULTS.sticker.maxListCount),
     syncTtlMs: clampInt(sticker.syncTtlMs, 0, 3600000, QQ_DEFAULTS.sticker.syncTtlMs),
     syncThrottleMs: clampInt(sticker.syncThrottleMs, 0, 600000, QQ_DEFAULTS.sticker.syncThrottleMs),
+    policy: ['off', 'optional', 'encourage', 'required'].includes(String(sticker.policy || ''))
+      ? String(sticker.policy) : QQ_DEFAULTS.sticker.policy,
+    remindAfterMisses: clampInt(sticker.remindAfterMisses, 1, 10, QQ_DEFAULTS.sticker.remindAfterMisses),
+    autoFollowMode: ['off', 'shadow', 'on'].includes(String(sticker.autoFollowMode || ''))
+      ? String(sticker.autoFollowMode) : QQ_DEFAULTS.sticker.autoFollowMode,
     collect: {
       enabled: normBool(collect.enabled, true),
       maxPerMinute: clampInt(collect.maxPerMinute, 0, 60, QQ_DEFAULTS.sticker.collect.maxPerMinute),

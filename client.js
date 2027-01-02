@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'wc-btn sm danger', disabled: !!busy, onClick: () => void act('/bili/attacks', { action: 'reject', seq: it.seq }, '驳回') }, '驳回')) : null)));
     }
 
-    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers', growth: 'whale-core-growth' };
+    const PANEL_IDS = { memory: 'whale-core-memory', opinions: 'whale-core-opinions', diary: 'whale-core-diary', voice: 'whale-core-voice', billing: 'whale-core-billing', reports: 'whale-core-reports', stickers: 'whale-core-stickers', stickerDebug: 'whale-core-sticker-debug', growth: 'whale-core-growth' };
     const MEM_BANK_LABELS = { daily: '日常库', permanent: '永久库' };
     const MEM_KIND_LABELS = { fact: '事实', episode: '往事', promise: '约定', lexicon: '黑话', anchor: '里程碑' };
     const MEM_STATUS_LABELS = {
@@ -1877,6 +1877,200 @@ window.__ModuleLoader__.load({
           adding ? h(StickerFormModal, { mode: 'add', item: null, emotions, onClose: () => setAdding(false), onSaved }) : null));
     }
 
+    // ── 小汐表情调试（哈希 + bge 语义 + 打分分解 + 节奏/策略）─────────────────
+    const STICKER_DEBUG_CSS = `
+.wsd-stack { display:flex; flex-direction:column; gap:12px; }
+.wsd-card { border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-1); padding:14px 16px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.wsd-cardhead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.wsd-cardhead b { font-size:14px; }
+.wsd-meta { font-size:12px; color:var(--dsw-alias-label-secondary); line-height:1.6; overflow-wrap:anywhere; }
+.wsd-hint { font-size:12px; color:var(--dsw-alias-label-secondary); line-height:1.6; }
+.wsd-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.wsd-textarea { width:100%; min-height:66px; resize:vertical; }
+.wsd-chips { display:flex; gap:5px; flex-wrap:wrap; }
+.wsd-chip { display:inline-flex; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l1); font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.6; }
+.wsd-code { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+.wsd-cand { display:grid; grid-template-columns:84px minmax(0,1fr); gap:12px; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; padding:12px; background:var(--dsw-alias-bg-layer-1); }
+.wsd-cand.strong { border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, var(--dsw-alias-border-l1)); }
+.wsd-thumb { width:84px; height:84px; object-fit:contain; border-radius:8px; background:var(--dsw-alias-bg-layer-2); }
+.wsd-scores { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:6px; margin-top:6px; }
+.wsd-score { padding:6px 8px; border-radius:8px; background:var(--dsw-alias-bg-layer-2); display:flex; flex-direction:column; gap:1px; }
+.wsd-score b { font-size:14px; font-variant-numeric:tabular-nums; }
+.wsd-score span { font-size:11px; color:var(--dsw-alias-label-secondary); }
+.wsd-pacing { width:100%; border-collapse:collapse; font-size:12px; }
+.wsd-pacing th, .wsd-pacing td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--dsw-alias-border-l1); vertical-align:top; overflow-wrap:anywhere; }
+.wsd-pacing th { color:var(--dsw-alias-label-secondary); font-weight:600; white-space:nowrap; }
+`;
+
+    function StickerDebugPage() {
+      const [text, setText] = useState('');
+      const [mode, setMode] = useState('incoming');
+      const [maxN, setMaxN] = useState(8);
+      const [sceneKey, setSceneKey] = useState('');
+      const [data, setData] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [busy, setBusy] = useState('');
+      const [error, setError] = useState('');
+      const [notice, setNotice] = useState('');
+      const reqRef = useRef(0);
+
+      const fetchDebug = async (t = text, m = mode, n = maxN, sk = sceneKey) => {
+        const reqId = ++reqRef.current;
+        setLoading(true); setError('');
+        try {
+          const params = new URLSearchParams();
+          params.set('text', t || '');
+          params.set('mode', m);
+          params.set('max', String(n));
+          if (sk) params.set('sceneKey', sk);
+          const res = await api(`/stickers/debug?${params.toString()}`);
+          if (reqId !== reqRef.current) return;
+          setData(res);
+        } catch (e) {
+          if (reqId !== reqRef.current) return;
+          setError(panelErrorText(e));
+        } finally {
+          if (reqId === reqRef.current) setLoading(false);
+        }
+      };
+      const fetchRef = useRef(null);
+      fetchRef.current = fetchDebug;
+      useEffect(() => { void fetchRef.current?.('', 'incoming', 8, ''); }, []);
+
+      const run = () => { void fetchDebug(); };
+      const rebuild = async () => {
+        if (busy) return;
+        setBusy('rebuild'); setError(''); setNotice('');
+        try {
+          const res = await api('/stickers/semantic/rebuild', { method: 'POST' });
+          setNotice(res.message || '表情语义索引已重建');
+          await fetchDebug();
+        } catch (e) { setError(panelErrorText(e)); } finally { setBusy(''); }
+      };
+      const setPolicy = async (sk, policy) => {
+        if (busy) return;
+        setBusy(`policy:${sk}`); setError(''); setNotice('');
+        try {
+          await api('/stickers/policy', { method: 'POST', body: { sceneKey: sk, policy } });
+          setNotice(`已更新 ${sk} 表情策略`);
+          await fetchDebug();
+        } catch (e) { setError(panelErrorText(e)); } finally { setBusy(''); }
+      };
+
+      const sem = data?.semantic || {};
+      const analysis = data?.analysis || null;
+      const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+      const cfgInfo = data?.config || {};
+      const pacingAll = data?.pacingAll || null;
+      const convs = Array.isArray(pacingAll?.conversations) ? pacingAll.conversations : [];
+      const policyLabel = (p) => ({ off: 'off（静默）', optional: 'optional（可选）', encourage: 'encourage（默认鼓励）', required: 'required（必配）' }[p] || p || '—');
+      const emoText = (arr) => (arr && arr.length ? arr.map((h) => `${h.label || h.key}${h.weight !== undefined ? ' ' + h.weight : ''}`).join(' / ') : '无');
+      const numOr = (v) => (v === null || v === undefined ? '—' : String(v));
+
+      return h('div', { className: 'wcp-page', 'aria-busy': loading ? 'true' : 'false' },
+        h('style', null, PANEL_CSS + STICKERS_CSS + STICKER_DEBUG_CSS),
+        h('div', { className: 'wcp-wrap' },
+          h(PanelHead, {
+            title: '小汐表情调试', refreshing: loading,
+            subtitle: '看每次表情匹配的哈希值、bge 语义分与各分项，对比直配/语义，调会话表情策略。',
+            onRefresh: () => { void fetchDebug(); },
+          }),
+          h('div', { className: 'wsd-stack' },
+            notice ? h('div', { className: 'wcp-notice ok', role: 'status' }, notice) : null,
+            error ? h('div', { className: 'wcp-notice err', role: 'alert' }, `出错：${error}`) : null,
+            h('div', { className: 'wsd-card' },
+              h('div', { className: 'wsd-cardhead' },
+                h('b', null, 'bge 语义向量索引'),
+                h('span', { className: `wcp-badge ${sem.available && sem.indexed > 0 ? 'ok' : 'warn'}` },
+                  sem.available ? (sem.indexed > 0 ? '可用' : '待建索引') : '未配置')),
+              h('div', { className: 'wsd-meta' },
+                `模型 ${sem.model || '—'} · ${sem.dim || '—'} 维 · 已索引 ${Number(sem.indexed) || 0}/${Number(sem.total) || 0} · 待索引 ${Number(sem.pending) || 0}${sem.building ? ' · 构建中…' : ''}`),
+              sem.lastError ? h('div', { className: 'wsd-hint' }, `最近错误：${sem.lastError}`) : null,
+              h('div', { className: 'wsd-hint' },
+                '哈希分 = 128 维本地哈希注意力编码（只看字面/双字重合，不联网）；语义分 = bge-small-zh-v1.5 余弦校准到 0~1；强匹配 = 语义分≥阈值（没有语义向量时才退回哈希内容分）。'),
+              h('div', { className: 'wsd-actions' },
+                h('button', { type: 'button', className: 'wcp-btn', disabled: !!busy || sem.building || !sem.embedderConfigured, onClick: () => { void rebuild(); } }, busy === 'rebuild' ? '重建中…' : '重建语义索引'))),
+            h('div', { className: 'wsd-card' },
+              h('div', { className: 'wsd-cardhead' }, h('b', null, '测试一次匹配')),
+              h('div', { className: 'wsd-row' },
+                h('select', { className: 'wcp-select', 'aria-label': '查询模式', value: mode, onChange: (e) => setMode(e.target.value) },
+                  h('option', { value: 'incoming' }, 'incoming：对方消息 → 映射成小汐回复语气'),
+                  h('option', { value: 'reply' }, 'reply：小汐准备回复的文字')),
+                h('select', { className: 'wcp-select', 'aria-label': '返回条数', value: String(maxN), onChange: (e) => setMaxN(Number(e.target.value)) },
+                  [3, 5, 8, 12].map((n) => h('option', { key: n, value: String(n) }, `返回 ${n} 条`))),
+                h('select', { className: 'wcp-select', 'aria-label': '查看节奏的会话', value: sceneKey, onChange: (e) => setSceneKey(e.target.value) },
+                  h('option', { value: '' }, '节奏：不指定会话'),
+                  convs.map((c) => h('option', { key: c.sceneKey, value: c.sceneKey }, `${c.sceneKey}${c.name ? '（' + c.name + '）' : ''}`)))),
+              h('textarea', {
+                className: 'wcp-textarea wsd-textarea', value: text, placeholder: '输入一句聊天文本，例如「在吃饭」「修小bug才最磨人呢，辛苦啦~」…',
+                'aria-label': '测试文本', onChange: (e) => setText(e.target.value),
+              }),
+              h('div', { className: 'wsd-actions' },
+                h('button', { type: 'button', className: 'wcp-btn primary', disabled: loading, onClick: run }, loading ? '匹配中…' : '运行匹配'),
+                h('button', { type: 'button', className: 'wcp-btn', onClick: () => { setText(''); setNotice(''); void fetchDebug('', mode, maxN, sceneKey); } }, '清空'))),
+            analysis ? h('div', { className: 'wsd-card' },
+              h('div', { className: 'wsd-cardhead' },
+                h('b', null, '查询分析'),
+                analysis.serious ? h('span', { className: 'wcp-badge warn' }, '严肃/难过语境：不催表情') : null,
+                h('span', { className: 'wcp-badge' }, analysis.toneLabels && analysis.toneLabels.length ? `回复语气：${analysis.toneLabels.join(' / ')}` : '无情绪命中')),
+              h('div', { className: 'wsd-meta' }, `分词：${(analysis.tokens || []).join(' · ') || '—'}`),
+              h('div', { className: 'wsd-meta' }, `用户情绪命中：${emoText(analysis.userEmotions)}`),
+              h('div', { className: 'wsd-meta wsd-code' }, `哈希键 fnv1a=0x${analysis.hashKey || '—'} · 哈希向量摘要=${analysis.hashVectorDigest || '—'}`),
+              h('div', { className: 'wsd-meta wsd-code' }, `语义向量摘要=${analysis.semanticVectorDigest || '（无语义向量）'} · 维度=${analysis.semanticDim || 0}${analysis.semanticError ? ' · 错误=' + analysis.semanticError : ''}`),
+              h('div', { className: 'wsd-meta wsd-code' }, `哈希向量前 12 维：${(analysis.hashVectorPreview || []).join(', ') || '—'}`),
+              analysis.semanticVectorPreview && analysis.semanticVectorPreview.length ? h('div', { className: 'wsd-meta wsd-code' }, `语义向量前 8 维：${analysis.semanticVectorPreview.join(', ')}`) : null,
+              analysis.toneKeys && analysis.toneKeys.length ? h('div', { className: 'wsd-chips' },
+                analysis.toneKeys.map((k) => h('span', { key: 'tk-' + k, className: 'wsd-chip' }, `目标语气 ${k}`))) : null) : null,
+            !analysis ? h('div', { className: 'wcp-state' }, '输入文本并点「运行匹配」，这里会显示候选与分项。')
+              : candidates.length === 0 ? h('div', { className: 'wcp-state' }, '没有候选达到最低分（也没有直配命中）。')
+                : h('div', { className: 'wsd-stack' },
+                  h('div', { className: 'wsd-hint' }, `命中 ${data.totalCandidates || candidates.length} 个候选，显示前 ${candidates.length} 个（按最终分排序）：`),
+                  candidates.map((c) => h('div', { key: c.id, className: `wsd-cand${c.strong ? ' strong' : ''}` },
+                    h('img', { className: 'wsd-thumb', src: c.imageUrl, alt: c.ref || c.id, loading: 'lazy' }),
+                    h('div', { style: { minWidth: 0 } },
+                      h('div', { className: 'wsd-row' },
+                        h('b', null, c.ref || c.id),
+                        c.strong ? h('span', { className: 'wcp-badge ok' }, '强匹配（语义够高）') : h('span', { className: 'wcp-badge' }, '弱候选'),
+                        c.direct ? h('span', { className: 'wcp-badge warn' }, `字面直配：${c.directDetail?.term || '—'}`) : null,
+                        h('span', { className: 'wcp-badge' }, `${c.emotionLabel}（${c.emotion}）`)),
+                      h('div', { className: 'wsd-meta' }, c.content || c.desc || '—'),
+                      h('div', { className: 'wsd-scores' },
+                        h('div', { className: 'wsd-score' }, h('b', null, numOr(c.score)), h('span', null, '最终分')),
+                        h('div', { className: 'wsd-score' }, h('b', null, numOr(c.semanticScore)), h('span', null, `语义分（bge 余弦 ${numOr(c.semanticRaw)}）`)),
+                        h('div', { className: 'wsd-score' }, h('b', null, numOr(c.contentScore)), h('span', null, '哈希内容分（contentScore）')),
+                        h('div', { className: 'wsd-score' }, h('b', null, numOr(c.emotionScore)), h('span', null, '情绪分（按回复语气）')),
+                        h('div', { className: 'wsd-score' }, h('b', null, numOr(c.keywordScore)), h('span', null, '关键词分'))),
+                      h('div', { className: 'wsd-meta wsd-code' }, `候选哈希键 fnv1a=0x${c.hashKey || '—'} · 向量摘要=${c.vectorDigest || '—'}`),
+                      h('div', { className: 'wsd-meta' }, `判定：${c.reason || '—'}`))))),
+            cfgInfo.formula ? h('div', { className: 'wsd-card' },
+              h('div', { className: 'wsd-cardhead' }, h('b', null, '当前打分规则')),
+              h('div', { className: 'wsd-meta' }, cfgInfo.formula),
+              h('div', { className: 'wsd-meta' }, cfgInfo.strongRule || ''),
+              h('div', { className: 'wsd-meta' }, cfgInfo.semanticScoreRule || ''),
+              h('div', { className: 'wsd-meta' }, `阈值：minScore=${cfgInfo.match?.minScore} · strongSemantic=${cfgInfo.match?.strongSemantic} · strongContent=${cfgInfo.match?.strongContent} · semFloor=${cfgInfo.match?.semFloor} · semCeil=${cfgInfo.match?.semCeil}`),
+              h('div', { className: 'wsd-meta' }, `权重：语义 ${cfgInfo.match?.weights?.semantic} / 情绪 ${cfgInfo.match?.weights?.emotion} / 哈希 ${cfgInfo.match?.weights?.hash} / 关键词 ${cfgInfo.match?.weights?.keyword}`)) : null,
+            pacingAll ? h('div', { className: 'wsd-card' },
+              h('div', { className: 'wsd-cardhead' }, h('b', null, '表情节奏与策略'), h('span', { className: 'wcp-badge' }, `全局默认：${policyLabel(pacingAll.defaultPolicy)}`)),
+              h('div', { className: 'wsd-meta' }, `连续未发 ≥ ${pacingAll.remindAfterMisses} 轮且非严肃 → 唤醒提示顶部强提醒；自动补图模式：${pacingAll.autoFollowMode}（shadow=只记录不发送，on=强候选自动跟一张）。`),
+              convs.length === 0 ? h('div', { className: 'wsd-hint' }, '还没有会话记录。')
+                : h('div', { style: { overflowX: 'auto' } },
+                  h('table', { className: 'wsd-pacing' },
+                    h('thead', null, h('tr', null, ['会话', '策略覆盖', '生效', '连续未发', '上次发表情', '最近自动补图记录'].map((s) => h('th', { key: s }, s)))),
+                    h('tbody', null, convs.map((c) => h('tr', { key: c.sceneKey },
+                      h('td', null, c.sceneKey, c.name ? h('div', { className: 'wsd-meta' }, c.name) : null),
+                      h('td', null, h('select', { className: 'wcp-select', value: c.policy || '', disabled: busy === `policy:${c.sceneKey}`, onChange: (e) => { void setPolicy(c.sceneKey, e.target.value); } },
+                        h('option', { value: '' }, `跟随默认（${policyLabel(c.effectivePolicy)}）`),
+                        h('option', { value: 'off' }, 'off（静默）'), h('option', { value: 'optional' }, 'optional（可选）'),
+                        h('option', { value: 'encourage' }, 'encourage（鼓励）'), h('option', { value: 'required' }, 'required（必配）'))),
+                      h('td', null, policyLabel(c.effectivePolicy)),
+                      h('td', null, `${Number(c.misses) || 0} 轮`),
+                      h('td', null, panelTime(c.lastStickerAt)),
+                      h('td', null, c.lastAutoShadow
+                        ? `${c.lastAutoShadow.ref || c.lastAutoShadow.stickerId || '—'} · 语义 ${numOr(c.lastAutoShadow.semanticScore)} · 分 ${numOr(c.lastAutoShadow.score)} · ${c.lastAutoShadow.sent ? '已发' : (c.lastAutoShadow.result === 'shadow' ? '仅记录' : (c.lastAutoShadow.wouldSend ? '会发' : '不发'))} · 「${c.lastAutoShadow.replyText || ''}」`
+                        : '—'))))))) : null
+          )));
+    }
+
     // ══════════════════════════════════════════════════════════════════════
     // 小汐成长 · 成长层 / 关系层（侧栏可看可改；分数可手改）
     // ══════════════════════════════════════════════════════════════════════
@@ -2811,6 +3005,7 @@ window.__ModuleLoader__.load({
         { id: PANEL_IDS.billing, label: '小汐计费器', order: 45, Icon: BillingIcon, Page: BillingPage, Count: BillingCount },
         { id: PANEL_IDS.reports, label: '小汐报备', order: 46, Icon: ReportsIcon, Page: ReportsPage, Count: ReportsCount },
         { id: PANEL_IDS.stickers, label: '小汐表情包库', order: 47, Icon: StickersIcon, Page: StickersPage, Count: StickersCount },
+        { id: PANEL_IDS.stickerDebug, label: '小汐表情调试', order: 47.5, Icon: StickersIcon, Page: StickerDebugPage },
         { id: PANEL_IDS.growth, label: '小汐成长', order: 48, Icon: GrowthIcon, Page: GrowthPage, Count: GrowthCount },
       ];
       for (const p of panels) {
@@ -2821,7 +3016,7 @@ window.__ModuleLoader__.load({
           name: 'main', key: p.id,
           ...(p.id === PANEL_IDS.opinions ? { inject: () => ({ openAcceptedTask }) } : {}),
         }, p.Page), `whale-core: ${p.id} page`), `whale-core: ${p.id} page`);
-        ctx.effect(() => ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+        if (p.Count) ctx.effect(() => ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
           name: 'sidebar.panellist.trailing', id: p.id, order: p.order,
         }, p.Count), `whale-core: ${p.id} count`), `whale-core: ${p.id} count`);
       }

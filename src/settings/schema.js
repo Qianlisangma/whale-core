@@ -330,6 +330,25 @@ function labelFor(path) {
     'voice.diagnostics.enabled': '启用语音诊断',
   };
   if (VOICE_LABELS[full]) return VOICE_LABELS[full];
+  const STICKER_SETTING_LABELS = {
+    'qq.sticker.policy': '表情发送策略（off / optional / encourage / required）',
+    'qq.sticker.remindAfterMisses': '连续多少轮未发后强提醒',
+    'qq.sticker.autoFollowMode': '自动补图模式（off / shadow / on）',
+    'stickers.match.strongSemantic': '强匹配语义分校准阈值',
+    'stickers.match.strongContent': '强匹配哈希内容分阈值（仅无语义向量时）',
+    'stickers.match.semFloor': 'bge 余弦→语义分下限',
+    'stickers.match.semCeil': 'bge 余弦→语义分上限',
+    'stickers.match.directStopwords': '字面直配停用词（不参与直配）',
+    'stickers.match.weights.semantic': '融合权重·语义（bge）',
+    'stickers.match.weights.emotion': '融合权重·情绪',
+    'stickers.match.weights.hash': '融合权重·哈希内容',
+    'stickers.match.weights.keyword': '融合权重·关键词',
+    'stickers.semantic.enabled': '启用 bge 表情语义向量索引',
+    'stickers.semantic.indexPath': '表情语义索引缓存文件',
+    'stickers.semantic.tickSeconds': '语义索引增量刷新间隔（秒）',
+    'stickers.semantic.batchSize': '语义索引批量嵌入条数',
+  };
+  if (STICKER_SETTING_LABELS[full]) return STICKER_SETTING_LABELS[full];
   if (/^\d+$/.test(last)) {
     if (parent === 'tiers') return `第 ${last} 档开关`;
     if (parent === 'dailySubmitLimits') return `第 ${last} 档每日上限`;

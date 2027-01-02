@@ -64,6 +64,73 @@ export const EMOTION_NEIGHBORS = {
   neutral: [],
 };
 
+// ── 回复语气映射（v2）：用户说的情绪 ≠ 小汐该表达的情绪 ────────────────────
+// incoming 模式下先用这张表把「用户情绪」翻译成「小汐回复时更合适的情绪」，
+// 再拿这些目标情绪去给表情打分；reply 模式直接用回复文本自己的情绪。
+export const REPLY_TONE_MAP = {
+  happy: ['happy', 'cute'],
+  funny: ['funny', 'tease'],
+  smug: ['tease', 'smug'],
+  tease: ['tease', 'tsundere'],
+  tsundere: ['cute', 'tsundere'],
+  shy: ['cute', 'shy'],
+  cute: ['cute', 'shy'],
+  wronged: ['comfort', 'cute'],
+  sad: ['comfort', 'cute'],
+  angry: ['wronged', 'comfort'],
+  // 动作/状态类词（吃饭、上班、睡觉、无语…）容易把「用户在做什么」误当成情绪；
+  // incoming 模式下这些不做语气映射，交给 bge 语义分自己找画面。
+  speechless: [],
+  tired: [],
+  comfort: ['comfort', 'cute'],
+  agree: ['agree', 'happy'],
+  surprise: ['surprise', 'funny'],
+  bye: [],
+  hungry: ['hungry', 'cute'],
+  scared: [],
+  neutral: [],
+};
+
+// 直配停用词：这些泛词即使出现在关键词/标签里，也不作为「字面直配」命中依据。
+export const DEFAULT_DIRECT_STOPWORDS = [
+  '用户', '表情', '表情包', '贴纸', '开心', '可爱', '鲸娘', '鲸鱼', '鲸鱼娘', '小鲸鱼', '大肥鱼',
+  'deepseek', '女仆', '图片', '画面', '时候', '可以', '没有', '这个', '那个', '什么', '怎么',
+  '一个', '用来', '适合', '用于', '自己', '现在', '今天', '有点', '可爱捏', '卖萌',
+];
+
+/**
+ * 把用户消息的情绪映射成「小汐回复时该用的语气」。
+ * @returns {{userEmotions: Array<{key:string,label:string,weight:number,words:string[]}>, toneHits: Array<{key:string,label:string,weight:number}>, toneKeys: string[], toneLabels: string[]}}
+ */
+export function inferReplyTone(text, emotions = STICKER_EMOTIONS) {
+  const list = Array.isArray(emotions) && emotions.length ? emotions : STICKER_EMOTIONS;
+  const userHits = detectEmotions(text, list);
+  const toneHits = [];
+  const seen = new Set();
+  for (let i = 0; i < Math.min(3, userHits.length); i += 1) {
+    const h = userHits[i];
+    const mapped = REPLY_TONE_MAP[h.key] || [];
+    for (let j = 0; j < mapped.length; j += 1) {
+      const key = mapped[j];
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      toneHits.push({ key, label: emotionLabel(key, list), weight: Math.max(0.35, Number(h.weight || 0) * (i === 0 ? 1 : 0.75) * (j === 0 ? 1 : 0.8)) });
+    }
+  }
+  return {
+    userEmotions: userHits.map((h) => ({ key: h.key, label: h.label, weight: Math.round(Number(h.weight || 0) * 1000) / 1000, words: h.words || [] })),
+    toneHits,
+    toneKeys: toneHits.map((h) => h.key),
+    toneLabels: toneHits.map((h) => h.label),
+  };
+}
+
+// 严肃/难过语境：这类话题不催表情、不硬塞。
+const SERIOUS_RE = /(难过|伤心|想哭|哭了|哭死|崩了|崩溃|抑郁|焦虑|害怕|好怕|生病|病了|发烧|住院|医院|手术|去世|死了|葬礼|自杀|不想活|分手|失恋|吵架|冷战|委屈|被骂|挨骂|失业|被裁|开除|挂科|考砸|失败|绝望|痛苦|严重|紧急|报警|求助|遗书|重病|确诊|化疗|车祸|正事|严肃|节哀| RIP)/i;
+export function isSeriousText(text) {
+  return SERIOUS_RE.test(String(text ?? ''));
+}
+
 // ── 文本清洗 ──────────────────────────────────────────────────────────────
 /** 按码点截断，不切开代理对（避免把 emoji 截成孤立高代理）。 */
 export function clipChars(value, max = 200) {
@@ -182,7 +249,7 @@ const ENCODER_SEED = 0x9e3779b9;
 const ATTENTION_TEMPERATURE = 0.12;
 const ATTENTION_MIX = 0.45;
 
-function fnv1a(str) {
+export function fnv1a(str) {
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i += 1) {
     h ^= str.charCodeAt(i);
@@ -428,7 +495,7 @@ function clamp01(v) {
   return Math.max(0, Math.min(1, v));
 }
 
-function emotionSimilarity(entry, hits, opts = {}) {
+export function emotionSimilarity(entry, hits, opts = {}) {
   if (!hits.length) return 0;
   const emotions = opts.emotions || STICKER_EMOTIONS;
   const neighborsMap = opts.emotionNeighbors || EMOTION_NEIGHBORS;
@@ -447,7 +514,7 @@ function emotionSimilarity(entry, hits, opts = {}) {
   return best;
 }
 
-function keywordSimilarity(entry, lowered) {
+export function keywordSimilarity(entry, lowered) {
   const words = [...(entry?.keywords || []), ...(entry?.tags || [])].filter((w) => w && String(w).length >= 2);
   if (!words.length || !lowered) return 0;
   let hit = 0;
@@ -516,29 +583,49 @@ export function rankStickers(entries, context, opts = {}) {
   return ranked.slice(0, topK);
 }
 
-/** 生成注入提示词的「当前语境匹配」段落；没有匹配时返回空串。 */
+/**
+ * 生成注入提示词的「当前语境匹配」段落；没有匹配时返回空串。
+ * v2：只有候选带 strong===true（语义分≥阈值或 contentScore≥0.5）时才写「很贴合」；
+ * 直配命中永远不算强匹配。弱候选的提示语改成「轻闲聊默认配一张」。
+ * opts: { max?, strongScore?(旧兼容), moods?, policy?, serious?, toneLabels? }
+ */
 export function buildStickerMatchHint(ranked, opts = {}) {
   const list = Array.isArray(ranked) ? ranked.filter(Boolean) : [];
   if (!list.length) return '';
   const max = Math.max(1, Math.min(5, Number(opts.max) || 2));
-  const mood = Array.isArray(opts.moods) && opts.moods.length
-    ? `当前语境情绪：${opts.moods.slice(0, 3).join(' / ')}。`
-    : '';
+  const policy = String(opts.policy || 'encourage');
+  const serious = opts.serious === true;
+  const toneLabels = Array.isArray(opts.toneLabels) ? opts.toneLabels.filter(Boolean) : [];
+  const mood = toneLabels.length
+    ? `当前回复语气：${toneLabels.slice(0, 3).join(' / ')}。`
+    : (Array.isArray(opts.moods) && opts.moods.length ? `当前语境情绪：${opts.moods.slice(0, 3).join(' / ')}。` : '');
   const top = list[0];
   const topRef = `#${String(top.no).padStart(2, '0')}`;
   const strongScore = Number.isFinite(Number(opts.strongScore)) ? Number(opts.strongScore) : 0.55;
-  const strong = Number(top.score) >= strongScore;
+  const strong = top.strong === true || (top.strong === undefined && Number(top.score) >= strongScore);
+  const semText = Number.isFinite(Number(top.semanticScore))
+    ? `语义 ${Number(top.semanticScore).toFixed(2)}`
+    : `分数 ${Number(top.score).toFixed(2)}`;
   const lines = list.slice(0, max).map((item) => {
     const label = `#${String(item.no).padStart(2, '0')}`;
     return `- ${label} ${item.emotionLabel}｜${item.content || item.desc || '无描述'}`;
   });
-  const tail = strong
-    ? `（${topRef} 和当前语境很贴合（${Number(top.score).toFixed(2)}）：优先直接发它。文字和表情可以分两条发；除非严肃/敏感、对方真的在生气或难过。）`
-    : '（有能对上的就优先发一张，先试推荐第一张；情绪画面贴得上就发，确实不贴切才只回文字。）';
+  let tail;
+  if (serious) {
+    tail = '（对方现在是严肃/难过状态：先认真回应，别硬塞表情；想发也只发真正贴切的。）';
+  } else if (policy === 'off') {
+    tail = '';
+  } else if (strong) {
+    tail = `（${topRef} 和当前语境很贴合（${semText}）：优先直接发它。文字和表情可以分两条发；除非严肃/敏感、对方真的在生气或难过。）`;
+  } else if (policy === 'optional') {
+    tail = '（弱匹配：有贴切的可以发，没有就只回文字。）';
+  } else {
+    tail = '（没有很强的匹配：轻闲聊默认配一张，先试推荐第一张顺眼的，画面贴得上就发；确实不贴切才只回文字。）';
+  }
   return [
     `【表情匹配】${mood}本地语义索引最贴合：`,
     ...lines,
-    tail,
+    ...(tail ? [tail] : []),
   ].join('\n');
 }
 

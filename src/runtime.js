@@ -561,7 +561,7 @@ export function createCoreRuntime({
   // ── 表情包 / 语音（先建好，供 QQ 模块的发送工具注入）──────────────────
   let stickers = null;
   let voice = null;
-  try { stickers = createStickerService({ config, dataDir: paths.root, logger: log, now: clock }); }
+  try { stickers = createStickerService({ config, dataDir: paths.root, logger: log, now: clock, embedder }); }
   catch (e) { log.error('表情包模块初始化失败（其余模块继续）', e); }
   try { voice = createVoiceService({ config, dataDir: paths.root, logger: log, now: clock }); }
   catch (e) { log.error('语音模块初始化失败（其余模块继续）', e); }
@@ -1082,6 +1082,7 @@ export function createCoreRuntime({
         timers.push(embWatch);
       } catch {}
       try { diary?.startScheduler?.(); } catch (e) { log.error('日记调度启动失败', e); }
+      try { if (schedulersStarted) stickers?.startSemanticIndex?.(); } catch (e) { log.warn(`表情语义索引启动失败：${e?.message || e}`); }
       try {
         if (config.purpose?.enabled === true) purpose?.start?.();
       } catch (e) { log.error('目的机制调度启动失败', e); }
@@ -1247,6 +1248,7 @@ export function createCoreRuntime({
     try { if (schedulersStarted) opinionReflector?.stop?.(); } catch {}
     try { if (schedulersStarted) memory.maintenance?.stop?.(); } catch {}
     try { if (schedulersStarted) memory.consolidation?.stop?.(); } catch {}
+    try { stickers?.stopSemanticIndex?.(); } catch {}
     try { if (vectorIndex) vectorIndex.stop?.(); } catch {}
     try { if (schedulersStarted) (memory.auditNightly?.stop || memory.auditNightly?.stopScheduler)?.call(memory.auditNightly); } catch {}
     try { if (schedulersStarted) memory.working?.stopScheduler?.(); } catch {}
@@ -1633,6 +1635,51 @@ export function createCoreRuntime({
         const out = await qq.syncStickersFromQq({ force: true, count: 500, bypassThrottle: true });
         if (!out?.ok) return sendJson(res, 502, { ok: false, error: out?.error || 'sync_failed', message: `同步 QQ 收藏失败：${out?.error || 'unknown'}` });
         return sendJson(res, 200, { ok: true, ...out, message: `QQ 收藏同步完成：新增 ${Number(out.added) || 0}，更新 ${Number(out.updated) || 0}` });
+      }
+      // ── 表情匹配调试（侧栏「小汐表情调试」）────────────────────────────────
+      if (suffix === '/stickers/semantic' && req.method === 'GET') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable', message: '表情包服务未初始化' });
+        return sendJson(res, 200, { ok: true, semantic: stickers.getSemanticStatus() });
+      }
+      if (suffix === '/stickers/semantic/rebuild' && req.method === 'POST') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable', message: '表情包服务未初始化' });
+        try {
+          const st = await stickers.refreshSemanticIndex({ force: true });
+          return sendJson(res, 200, { ok: true, semantic: st, message: `表情语义索引已重建：${st.indexed}/${st.total}` });
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, error: 'semantic_rebuild_failed', message: String(e?.message || e).slice(0, 300) });
+        }
+      }
+      if (suffix === '/stickers/debug' && req.method === 'GET') {
+        if (!stickers) return sendJson(res, 503, { ok: false, error: 'stickers_unavailable', message: '表情包服务未初始化' });
+        const text = url.searchParams.get('text') || '';
+        const mode = url.searchParams.get('mode') === 'reply' ? 'reply' : 'incoming';
+        const max = Number(url.searchParams.get('max')) || 8;
+        const sceneKey = String(url.searchParams.get('sceneKey') || '').trim();
+        try {
+          const out = await stickers.debugMatch(text, { mode, max });
+          out.candidates = (out.candidates || []).map((c) => ({
+            ...c,
+            imageUrl: `${API_PREFIX}/stickers/image?id=${encodeURIComponent(c.id)}`,
+          }));
+          out.pacing = sceneKey && qq?.getStickerPacing ? qq.getStickerPacing(sceneKey) : null;
+          out.pacingAll = qq?.getStickerPacing ? qq.getStickerPacing('') : null;
+          out.sceneKey = sceneKey;
+          out.policyConfig = {
+            defaultPolicy: config.qq?.sticker?.policy || 'encourage',
+            remindAfterMisses: config.qq?.sticker?.remindAfterMisses ?? 2,
+            autoFollowMode: config.qq?.sticker?.autoFollowMode || 'shadow',
+          };
+          return sendJson(res, 200, out);
+        } catch (e) {
+          return sendJson(res, 500, { ok: false, error: 'stickers_debug_failed', message: String(e?.message || e).slice(0, 300) });
+        }
+      }
+      if (suffix === '/stickers/policy' && req.method === 'POST') {
+        if (!qq || typeof qq.setStickerPolicy !== 'function') return sendJson(res, 503, { ok: false, error: 'qq_unavailable', message: 'QQ 模块未就绪' });
+        const body = await readJsonBody(req);
+        const out = qq.setStickerPolicy(String(body?.sceneKey || ''), String(body?.policy ?? ''));
+        return sendJson(res, out?.ok ? 200 : 400, out);
       }
       // ── 小汐语音管家 · 本地语音包状态 / 启停 / 试听 / 素材 ──────────────
       if (suffix.startsWith('/voice/assets/') && req.method === 'GET') {
